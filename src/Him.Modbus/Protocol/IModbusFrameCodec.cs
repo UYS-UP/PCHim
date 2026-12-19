@@ -1,6 +1,6 @@
 using System.Threading;
 using System.Threading.Tasks;
-using Him.Modbus.Transport;
+using Him.Connections.Transport;
 
 namespace Him.Modbus.Protocol
 {

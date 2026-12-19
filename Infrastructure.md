@@ -6,6 +6,15 @@
 Him.Core
   └─ Buffers/ByteBuffer：大端写入、扩容、切片等基础缓冲能力
 
+Him.Connections
+  ├─ Transport
+  │   ├─ ITransport：Open/Close/DiscardInput/Read/Write 抽象
+  │   └─ TcpTransport：TCP 连接实现
+  └─ Runtime
+      ├─ PriorityMailbox<TMessage>：高/普通两条有界队列 + 唤醒通道
+      ├─ ConnectionRuntimeBase<TRequest, TResponse>：生命周期/邮箱/pending/epoch/自动重连内核
+      └─ ConnectionState / ConnectionContracts：共享状态与协议适配结果
+
 Him.Modbus
   ├─ Configuration
   │   ├─ ModbusConnectionConfig：连接参数（TCP/串口）、超时、队列容量、写后回读开关、FrameMode
@@ -20,8 +29,6 @@ Him.Modbus
   │   ├─ ModbusDeviceManager：保存连接上的设备运行时快照
   │   └─ ModbusDeviceRuntime / ModbusDeviceSnapshot / ModbusDeviceStatus
   ├─ Transport
-  │   ├─ ITransport：Open/Close/DiscardInput/Read/Write 抽象
-  │   ├─ TcpTransport：TCP 连接实现
   │   └─ SerialTransport：同步 SerialPort 实现
   ├─ Protocol
   │   ├─ ModbusRequest / ModbusPduCodec：PDU 构造、响应校验、写后回读验证
@@ -31,18 +38,30 @@ Him.Modbus
   │   ├─ ModbusSerialFrameCodecBase / SerialFrameBuffer：串口分包粘包与残帧超时
   │   └─ ModbusSerialChecksum：CRC16 / LRC
   └─ Runtime
-      ├─ PriorityMailbox：高/普通两条有界队列 + 唤醒通道
-      ├─ MailboxMessage
-      └─ ModbusConnectionRuntime
+      └─ ModbusConnectionRuntime / ModbusTransactionRequest
+
+Him.S7
+  ├─ Configuration
+  │   └─ S7ConnectionConfig / S7DeviceConfig：Host/Port/Rack/Slot/TSAP/握手与 PDU 参数
+  ├─ Results
+  │   └─ S7Error / S7Result / S7ItemResult：连接级、Header 级、Item 级分级错误
+  ├─ Addressing
+  │   └─ S7Address / S7ReadItem / S7WriteItem：DB/M/I/Q 区域、字节与 Bit 读写项
+  ├─ Devices
+  │   └─ S7DeviceManager / S7DeviceRuntime / S7DeviceSnapshot
+  ├─ Protocol
+  │   ├─ TpktCodec / CotpCodec / S7CommCodec
+  │   └─ S7ProtocolSession：COTP+Setup Communication 握手、Job 收放、批量拆分
+  └─ Runtime
+      └─ S7ConnectionRuntime / S7TransactionRequest
 ```
 
 所有配置类统一实现 `Validate()` 返回错误列表；运行时对象统一以 `Runtime` 结尾。连接 ID 在连接管理范围内唯一、设备 ID 在连接内唯一，目前由硬编码配置保证，后续 JSON 配置阶段补充跨连接校验。
 
 ## 2. 连接与设备边界
 
-- `ModbusConnectionRuntime` 持有 `PriorityMailbox`、`ITransport`、`ModbusDeviceManager`、pending 表和连接 epoch。
-- `ModbusDeviceRuntime` 只保存逻辑设备身份 `DeviceId`、协议地址 `UnitId` 以及运行时状态快照，不持有 Socket，也不负责连接。
-- 只有 `ModbusConnectionRuntime` 内部的 `HandleAsync` 循环通过 `IModbusFrameCodec` 操作 `ITransport`；UI 线程、采集线程都通过公开的 `Read*Async / Write*Async` 进入邮箱。
+- `ConnectionRuntimeBase<TRequest, TResponse>` 持有 `PriorityMailbox`、`ITransport`、pending 表、epoch、监督循环和自动重连；协议运行时通过 `OpenSessionAsync` / `ExchangeAsync` 适配。只有监督循环的消费者通过协议帧编解码器操作 `ITransport`；UI 线程、采集线程都通过公开的 `Read*Async / Write*Async` 进入邮箱。
+- `ModbusDeviceRuntime` 只保存逻辑设备身份 `DeviceId`、协议地址 `UnitId` 以及运行时状态快照，不持有 Socket，也不负责连接；`S7DeviceRuntime` 同样只维护逻辑设备身份和健康快照。
 - `UnitId` 是 Modbus 协议地址，`DeviceId` 是逻辑身份，两者独立。
 - 帧模式由 `ModbusConnectionConfig.FrameMode` 决定运行时使用 TCP、RTU 还是 ASCII 帧编解码器；PDU 构造、校验和写后回读逻辑由三种模式共享 `ModbusPduCodec`。
 
@@ -146,10 +165,37 @@ Him.Modbus
 - 粘包/分包：`SerialFrameBuffer` 持续累积多次读取的字节，完整帧提取后处理；响应帧后额外粘附的字节在单在途模型下丢弃，防止污染下次请求。
 - 残帧清理：`ModbusSerialFrameCodecBase` 在每轮读取/解析前检查首字节年龄与最后字节静默时间，超过 `ResidualFrameTimeout` 时清空缓冲区并返回 `Connection/Timeout`（消息注明残帧超时），运行时进入 Faulted。
 
-## 8. 当前限制
+## 8. S7 协议栈
+
+### 连接与握手
+
+- S7 连接成功必须依次完成：TCP 建连 → COTP CR/CC 握手 → S7 Setup Communication（`0xF0`）`Ack-Data` 且 Header ErrorClass/ErrorCode 为 0、协商 PDU 长度有效。
+- 只有握手全部成功才进入 `Connected`、递增 epoch、启动邮箱循环；手动 `ConnectAsync` 任意一步失败只返回失败，不触发自动重连。
+- 自动重连的每次尝试都重新执行 TCP + COTP + Setup Communication 完整握手；握手失败计为一次重连失败，继续退避，达到最大次数进入 `Faulted`。
+- 默认目标参数：端口 102、Rack 0、Slot 1、ConnectionType PG、Local TSAP 0x0100、Remote TSAP 0x0101、请求 PDU 960、握手超时 5s。
+
+### 编解码与批量事务
+
+- TPKT：版本 3、4 字节头 + 长度读取，处理 TCP 分包粘包。
+- COTP：CR/CC（TSAP、TPDU size）、DT Data 头；支持多段 DT 重组。
+- S7comm：Header 校验（协议 ID 0x32、Ack-Data、PDU 引用匹配）、Setup Communication、Read Var、Write Var。
+- S7ANY Item：支持 I/Q/M/DB 区域、DB 号、字节偏移、BitOffset、字节与 Bit 读写项。
+- 批量多 Item：按协商 PDU 长度在同一个邮箱事务内拆分为多个 S7 Job 顺序执行，共享同一份请求超时；单条超过 PDU 返回 `Request/PduSizeExceeded`，不发送。
+- 数据项对齐：S7 Read Var 响应数据项按偶数字节对齐，奇数长度后有填充字节；写请求数据项在多个 Item 之间奇数长度后补 0 填充；Item 错误响应保留完整 4 字节 Item 头。
+- 写后回读：连接级 `EnableWriteReadBack` 默认开启；写成功项在同一事务内立即回读并比较，回读与写共享超时；不一致返回 `Verification/ValueMismatch` 项级错误且不断开连接；写确认后回读超时返回 `Connection/WriteConfirmedReadBackTimeout`，写确认后回读链路失败返回 `Connection/WriteConfirmedReadBackFailed`。
+
+### 错误分级
+
+- 一级：`Connection / Device / Request / Cancelled / Busy / Verification`；只有 `Connection` 触发重连。
+- 连接级二级：`ConnectFailed / HandshakeFailed / CotpFailed / SetupFailed / HandshakeTimeout / Disconnected / SendFailed / ReceiveFailed / Timeout / ProtocolViolation / OutcomeUnknown / WriteConfirmedReadBackTimeout / WriteConfirmedReadBackFailed`。
+- S7 Header 错误保留 `HeaderErrorClass + HeaderErrorCode`；`0x81` 应用关系类归连接级并触发重连，其余 Header 错误为 Device 级。
+- Item return code 独立保留在 `S7ItemReturnCode`，批量结果逐项返回，不影响连接状态。
+
+## 9. 当前限制
 
 - 单在途请求，未实现多请求流水线。
 - 无连接管理器，连接 ID 的跨连接唯一性待 JSON 配置阶段校验。
 - 未实现句柄/租约、点位缓存和采集调度器。
 - 无配置文件加载，当前配置由代码硬编码创建。
 - 串口 RTS 目前通过 `SerialPortConfig.RtsEnable` 在打开时设置，未提供运行时动态切换接口。
+- S7 当前仅面向模拟 S7-1500（Rack 0、Slot 1），未做多型号兼容和路由扩展。

@@ -2,30 +2,30 @@ using System.Threading;
 using System.Threading.Tasks;
 using System.Threading.Channels;
 
-namespace Him.Modbus.Runtime
+namespace Him.Connections.Runtime
 {
-    internal enum MailboxPriority : byte
+    public enum ConnectionMailboxPriority : byte
     {
         Normal = 0,
         High = 1
     }
 
-    internal sealed class PriorityMailbox
+    public sealed class PriorityMailbox<TMessage>
     {
-        private readonly Channel<MailboxMessage> _highPriorityMessages;
-        private readonly Channel<MailboxMessage> _normalPriorityMessages;
+        private readonly Channel<TMessage> _highPriorityMessages;
+        private readonly Channel<TMessage> _normalPriorityMessages;
         private readonly Channel<byte> _wakeup;
 
         public PriorityMailbox(int highPriorityCapacity, int normalPriorityCapacity)
         {
-            _highPriorityMessages = Channel.CreateBounded<MailboxMessage>(new BoundedChannelOptions(highPriorityCapacity)
+            _highPriorityMessages = Channel.CreateBounded<TMessage>(new BoundedChannelOptions(highPriorityCapacity)
             {
                 SingleReader = true,
                 SingleWriter = false,
                 AllowSynchronousContinuations = false,
                 FullMode = BoundedChannelFullMode.Wait
             });
-            _normalPriorityMessages = Channel.CreateBounded<MailboxMessage>(new BoundedChannelOptions(normalPriorityCapacity)
+            _normalPriorityMessages = Channel.CreateBounded<TMessage>(new BoundedChannelOptions(normalPriorityCapacity)
             {
                 SingleReader = true,
                 SingleWriter = false,
@@ -41,9 +41,9 @@ namespace Him.Modbus.Runtime
             });
         }
 
-        public bool TryPost(MailboxMessage message, MailboxPriority priority)
+        public bool TryPost(TMessage message, ConnectionMailboxPriority priority)
         {
-            var channel = priority == MailboxPriority.High ? _highPriorityMessages : _normalPriorityMessages;
+            var channel = priority == ConnectionMailboxPriority.High ? _highPriorityMessages : _normalPriorityMessages;
             if (!channel.Writer.TryWrite(message))
             {
                 return false;
@@ -58,12 +58,12 @@ namespace Him.Modbus.Runtime
             await _wakeup.Reader.ReadAsync(cancellationToken).ConfigureAwait(false);
         }
 
-        public bool TryReadHigh(out MailboxMessage? message)
+        public bool TryReadHigh(out TMessage? message)
         {
             return _highPriorityMessages.Reader.TryRead(out message);
         }
 
-        public bool TryReadNormal(out MailboxMessage? message)
+        public bool TryReadNormal(out TMessage? message)
         {
             return _normalPriorityMessages.Reader.TryRead(out message);
         }

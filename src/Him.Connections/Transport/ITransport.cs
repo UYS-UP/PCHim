@@ -2,7 +2,7 @@ using System;
 using System.Threading;
 using System.Threading.Tasks;
 
-namespace Him.Modbus.Transport
+namespace Him.Connections.Transport
 {
     public interface ITransport : IAsyncDisposable
     {

@@ -1,6 +1,6 @@
 using System.IO;
 using System.Threading.Channels;
-using Him.Modbus.Transport;
+using Him.Connections.Transport;
 
 namespace Him.Tests;
 

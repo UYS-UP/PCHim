@@ -6,7 +6,8 @@
 - 阶段 2：串口 Modbus RTU / ASCII（已完成）
 - 阶段 3：配置体系与连接管理（待开始）：JSON 配置加载、连接/设备 ID 全局校验、连接管理器
 - 阶段 4：自动重连（已完成）与设备采集调度（待开始）
-- 阶段 5：WPF + Prism 界面与持久化（待开始）
+- 阶段 5：公共连接内核抽取与 S7-1500 支持（已完成）
+- 阶段 6：WPF + Prism 界面与持久化（待开始）
 
 ## 阶段 1：Modbus TCP 核心运行时
 
@@ -41,11 +42,25 @@
 - `DisconnectAsync` 取消自动重连；重连等待期间手动 `ConnectAsync` 取消退避并立即尝试一次手动连接。
 - 单元测试覆盖：首次连接失败不重连、故障后自动恢复、指数退避与最大次数进入 Faulted、断开停止重连、重连期间手动连接取消退避。
 
+## 阶段 5：公共连接内核抽取与 S7-1500 支持
+
+### 已完成
+
+- 新增 `Him.Connections`：`ITransport` / `TcpTransport`、`PriorityMailbox<T>`、`ConnectionRuntimeBase<TRequest, TResponse>`（状态机、pending/epoch/deadline、取消、自动重连/退避/最大次数）。
+- 重构 `Him.Modbus` 使用公共内核，保留原有公开 API 与行为。
+- 新增 `Him.S7`：`S7ConnectionConfig`（Rack/Slot/TSAP/PDU/握手超时/写后回读/自动重连）、分级 `S7Error`、`S7Address`/`S7ReadItem`/`S7WriteItem`、设备健康运行时。
+- 实现 TPKT / COTP / S7comm 编解码与 S7-1500 握手：TCP 建连后必须完成 COTP CR/CC 与 Setup Communication 才进入 `Connected`；自动重连重新执行完整握手。
+- 实现批量多 Item Read Var / Write Var，按协商 PDU 长度拆分、多 Item 顺序执行共享超时；支持 DB/M/I/Q 字节与 Bit 项。
+- 实现 S7 写后回读（连接级开关默认开启）：写确认后回读校验，不一致返回 Item 级 Verification 错误，回读超时/失败返回带“写操作已确认”的连接级错误。
+- 处理 S7 协议细节：响应数据项偶数对齐填充、Item 错误项 4 字节头、写请求多 Item 奇数长度填充。
+- 单元测试覆盖配置、编解码、握手失败/超时、初始握手失败不重连、S7 自动重连重新握手、批量拆分、写后回读匹配/不一致/关闭/超时、Item 错误不重连、请求校验。
+- 控制台测试直连模拟 S7-1500 `192.168.0.1:102`（Rack 0、Slot 1），验证 DB1 模拟数据批量读取、Bit 读写、奇数长度批量写入、Item 错误与写后回读。
+
 ### 验证结果
 
 - `dotnet build Him.sln`：成功，0 警告，0 错误。
-- `dotnet test tests/Him.Tests/Him.Tests.csproj`：52 个测试全部通过。
-- `dotnet run --project tests/Him.ConsoleTests/Him.ConsoleTests.csproj`：TCP、RTU、ASCII 全部通过。
+- `dotnet test tests/Him.Tests/Him.Tests.csproj`：74 个测试全部通过。
+- `dotnet run --project tests/Him.ConsoleTests/Him.ConsoleTests.csproj`：Modbus TCP、串口 RTU/ASCII、S7-1500 全部通过。
 
 ### 下一步
 

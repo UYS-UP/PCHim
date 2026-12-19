@@ -6,7 +6,7 @@ using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 
-namespace Him.Modbus.Transport
+namespace Him.Connections.Transport
 {
     public sealed class TcpTransport : ITransport
     {
