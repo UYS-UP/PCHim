@@ -27,6 +27,8 @@
     <ProjectReference Include="..\..\src\Him.Storage\Him.Storage.csproj" />
     <ProjectReference Include="..\..\src\Him.Alarms\Him.Alarms.csproj" />
     <ProjectReference Include="..\..\src\Him.Acquisition\Him.Acquisition.csproj" />
+    <ProjectReference Include="..\..\src\Him.Persistence\Him.Persistence.csproj" />
+    <ProjectReference Include="..\..\src\Him.Application\Him.Application.csproj" />
   </ItemGroup>
 
   <ItemGroup>

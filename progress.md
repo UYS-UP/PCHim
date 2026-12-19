@@ -9,8 +9,9 @@
 - 阶段 5：公共连接内核抽取与 S7-1500 支持（已完成）
 - 阶段 6：JSON 配置模型与采样值基础类型（已完成）
 - 阶段 7：采集调度、双缓冲存储与报警引擎（已完成）
-- 阶段 8：设备离线熔断接入运行时与统一引导层（待开始）
-- 阶段 9：WPF + Prism 界面与持久化（待开始）
+- 阶段 8：WPF 登录与权限控制（第一阶段，已完成）
+- 阶段 9：设备离线熔断接入运行时与统一引导层（待开始）
+- 阶段 10：WPF 设备/采集/报警界面与数据库持久化（待开始）
 
 ## 阶段 1：Modbus TCP 核心运行时
 
@@ -104,9 +105,27 @@
 - `dotnet test tests/Him.Tests/Him.Tests.csproj`：109 个测试全部通过。
 - 控制台测试：Modbus TCP、串口 RTU/ASCII、S7-1500 保持通过。
 
+## 阶段 8：WPF 登录与权限控制（第一阶段）
+
+### 已完成
+
+- 新增 `Him.Persistence`：`UserEntity`（Id、Username、PasswordHash、LastLoginAtUtc、Status Online/Offline、创建/更新时间）、`PermissionEntity`、`UserPermissionEntity`、仓储接口与 `InMemoryIdentityStore` 模拟库。
+- 新增 `Him.Application`：PBKDF2-SHA256 密码哈希、默认 admin/123456 种子、登录/退出、权限判断、用户增删查改与权限分配；内置 admin 保护及删除当前用户保护。
+- 新增 `Him.Desktop`：Prism.DryIoc + CommunityToolkit.Mvvm；工业灰白主题、登录页、Shell 导航、权限控制页面（用户列表 + 权限编辑面板 + 权限不足页）。
+- 侧边栏“权限控制”对已登录用户可见；无 `users.manage` 权限的用户进入显示权限不足；应用服务层同样校验管理权限。
+- 登录成功更新最近登录时间并置在线，退出登录置离线；PasswordBox 使用附加属性双向绑定。
+- 新增 Identity 单元测试：默认管理员登录/退出、错误密码、密码哈希随机盐、用户 CRUD 与权限分配、非管理员拒绝、内置管理员保护。
+
+### 验证结果
+
+- `dotnet build Him.sln`：成功，0 警告，0 错误。
+- `dotnet test tests/Him.Tests/Him.Tests.csproj`：114 个测试全部通过。
+- `Him.Desktop.exe` 启动运行正常（窗口保持运行，无启动异常）。
+- 控制台测试：Modbus TCP、串口 RTU/ASCII、S7-1500 保持通过。
+
 ### 下一步
 
 - 在 Modbus/S7 连接运行时设备入口接入离线门控、重试与探测恢复。
 - 实现 `ProjectJsonConfig` 到运行时配置/点位描述符的投影与统一引导层。
 - 将 Storage 的 `BatchCommitted` 自动转发到 `AlarmEngine`。
-- 连接管理器、设备采集配置重载与 UI 持久化。
+- 连接管理器、设备采集配置重载与 SQLite/MySQL 持久化接入。

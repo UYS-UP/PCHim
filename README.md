@@ -10,6 +10,9 @@
 - `src/Him.Acquisition`：`netstandard2.1`，采集计划/分组、Modbus/S7 采集源与串行调度器。
 - `src/Him.Storage`：`netstandard2.1`，双缓冲点位最新值存储（单消费者串行处理批量更新）。
 - `src/Him.Alarms`：`netstandard2.1`，基于 TimeProvider 的点位报警引擎（最高等级、触发延时、回差、锁存/确认）。
+- `src/Him.Persistence`：`netstandard2.1`，数据库实体（UserEntity / PermissionEntity / UserPermissionEntity）、仓储接口与内存模拟实现。
+- `src/Him.Application`：`netstandard2.1`，登录认证、PBKDF2 密码哈希、权限判断、用户增删查改服务。
+- `src/Him.Desktop`：`net10.0-windows` WPF + Prism + CommunityToolkit.Mvvm 桌面前端，工业灰白风，当前包含登录与权限控制页面。
 - `src/Him.Modbus`：`netstandard2.1`，Modbus 配置、结果结构、设备运行时、串口传输、Modbus 帧编解码和连接运行时。
 - `src/Him.S7`：`netstandard2.1`，S7 配置、地址、结果、设备运行时、TPKT/COTP/S7comm 协议栈和 S7-1500 连接运行时。
 - `tests/Him.Tests`：`net10.0`，NUnit 单元测试，使用 NLog 注入日志。
@@ -36,6 +39,7 @@ dotnet run --project tests/Him.ConsoleTests/Him.ConsoleTests.csproj
 - `PointStorage` 使用双缓冲，单消费者按时间戳/序号只保留每个点位最新 `PointSample`，向后发布不可变快照；提供 `BatchCommitted` 事件供报警层消费。
 - 报警：`AlarmEngine` 每点位只输出一个最高等级报警，支持触发延时（`TimeProvider` 定时器）、回差、`latchUntilAcknowledged`（默认 true）、按点位确认、事件通知；不接数据库，不把报警状态放进采样值。
 - 报文捕获：可在创建连接运行时注入 `ITrafficSink`（通常使用 `TrafficLogHub`）；Modbus TCP/RTU/ASCII 和 S7 在帧编解码/协议会话层发布完整的 Sent / Received 原始帧字节，UI 通过 `TrafficLogHub.Reader` 异步监听并读取 `TrafficFrame.Hex` 展示 hex 报文。未注入时使用 `NullTrafficSink`，不产生额外开销。
+- WPF 第一阶段（权限控制）：启动进入登录页，默认管理员 `admin / 123456`；登录后侧边栏导航到“权限控制”，仅拥有 `users.manage` 权限的用户可查看和增删改查用户及分配权限，其他用户点击后显示“权限不足”；内置 admin 不可删除、不可重命名且始终保留全部权限；数据库当前为内存模拟实现。
 - 日志通过 `ILogger` 注入，测试使用 NLog。
 
 ## 测试约定

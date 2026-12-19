@@ -280,12 +280,39 @@ Him.S7
 - 运行时构造函数增加可选 `ITrafficSink? trafficSink`（Modbus/S7 均兼容原有调用）；未注入时使用空实现。
 - UI 监听方式：注入同一个 `TrafficLogHub`，从 `hub.Reader.ReadAllAsync()` 读取 `TrafficFrame`，直接绑定 `Hex`。写入方不等待 UI，慢消费者只丢弃旧报文，不会阻塞 I/O 循环。
 
-## 12. 当前限制
+## 12. WPF 桌面端与权限控制（第一阶段）
+
+### 项目分层
+
+- `Him.Persistence`（netstandard2.1）：实体 `UserEntity`（Id、Username、PasswordHash、LastLoginAtUtc、Status、CreatedAtUtc、UpdatedAtUtc）、`PermissionEntity`、`UserPermissionEntity`；仓储接口 `IUserRepository` / `IPermissionRepository` 与 `InMemoryIdentityStore` 模拟实现。
+- `Him.Application`（netstandard2.1）：`IPasswordHasher`（PBKDF2-SHA256，格式 `PBKDF2-SHA256$迭代次数$盐$哈希`）、`IAuthService`、`IUserSession`、`IPermissionService`、`IUserManagementService`。
+- `Him.Desktop`（net10.0-windows，WPF）：Prism.DryIoc + CommunityToolkit.Mvvm；ViewModel 使用 `[ObservableProperty]` / `[RelayCommand]`。
+
+### 登录与权限语义
+
+- 默认内存库：`admin / 123456`，启动时通过 PBKDF2 生成哈希，不保存明文；默认管理员拥有全部权限。
+- 用户数据库状态只有 `Online / Offline`：登录成功更新 `LastLoginAtUtc` 并置 Online，退出登录置 Offline。
+- 权限模型：用户-权限多对多，默认权限字典包含 `users.manage / config.manage / devices.view / devices.write / alarms.view / alarms.ack / traffic.view`。
+- 权限控制页面入口受 `users.manage` 控制：其他用户点击侧边栏“权限控制”直接显示“权限不足”页面内容；应用服务层对创建/更新/删除用户同样做权限校验。
+- 用户增删查改：添加用户（用户名、初始密码、权限勾选）、编辑用户名/重置密码/调整权限、删除用户、查询列表（ID、名称、最近登录、当前状态）。内置 admin 不可删除、不可重命名，权限固定为全部；不能删除当前登录用户。
+- 侧边栏“权限控制”对已登录用户始终可见，点击后由 PermissionViewModel 判断权限并切换权限不足/管理界面。
+
+### Prism / MVVM / 视觉风格
+
+- `ShellWindow` 作为 Prism Shell：顶栏显示当前用户和退出登录，左侧导航栏，中间 `ContentRegion`。
+- 启动时 region 导航到 `LoginView`；登录成功发布 `UserLoggedInEvent`，Shell 更新登录状态并导航 `PermissionView`；退出登录调用 `LogoutAsync` 并导航回 `LoginView`。
+- `PasswordBox` 通过 `PasswordBoxBinding` 附加属性与 ViewModel 双向绑定。
+- 工业灰白主题：`Themes/Colors.xaml`（灰白背景、钢蓝强调色、红/绿状态色）+ `Themes/Controls.xaml`（扁平按钮、紧凑 DataGrid、输入框、卡片容器），正文使用 Microsoft YaHei UI / Segoe UI。
+- 权限页面一屏布局：左侧用户 DataGrid，右侧用户/权限编辑面板，顶部操作按钮，底部提示。
+
+## 13. 当前限制
 
 - 单在途请求，未实现多请求流水线。
 - `ProjectJsonConfig` 到运行时配置/点位描述符的投影层尚未接入运行时；当前 JSON 配置模块只负责反序列化与校验。
 - 设备离线门控/重试熔断尚未接入 Modbus/S7 连接运行时的每次操作入口；`DeviceHealthJsonConfig` 字段与校验已准备。
 - 报警引擎与存储尚未由统一引导层自动串联（当前通过 `BatchCommitted` 事件或手动转发衔接）。
+- WPF 用户/权限数据当前为内存模拟仓储，尚未接入 SQLite/MySQL；应用异常退出时在线状态不会自动清理，后续可加会话超时/启动重置。
+- WPF 第一阶段仅实现登录和权限控制导航，设备/采集/报警/报文监视界面尚未接入。
 - 无连接管理器；Modbus/S7 现有运行时配置仍由代码构造，后续从 JSON 配置投影生成。
 - 未实现句柄/租约。
 - 串口 RTS 目前通过 `SerialPortConfig.RtsEnable` 在打开时设置，未提供运行时动态切换接口。
