@@ -13,6 +13,7 @@
 - 阶段 9：设备离线熔断接入运行时与统一引导层（待开始）
 - 阶段 10：WPF 设备/采集/报警界面与数据库持久化（待开始）
 - 阶段 11：WPF 系统配置编辑器（基于 JSON 层级的增删查改与文件加载/保存，已完成）
+- 阶段 12：WPF 设备监控界面（连接标签、运行时接入、点位实时值/曲线、报警等级统计、Hex/运行日志，已完成）
 
 ## 阶段 1：Modbus TCP 核心运行时
 
@@ -150,3 +151,31 @@
 - `dotnet test tests/Him.Tests/Him.Tests.csproj`：125 个测试全部通过。
 - `Him.Desktop.exe` 实机 UI 自动化冒烟：登录后进入“系统配置”页面正常，无异常退出。
 - WPF 渲染冒烟：四类连接、Modbus/S7 设备与点位详情模板均可加载渲染。
+
+## 阶段 12：WPF 设备监控界面
+
+### 已完成
+
+- 新增共享配置工作区 `ConfigurationWorkspace`：系统配置页加载/保存成功后写入配置快照与来源路径；配置页重新进入时若工作区版本变化且无未保存修改会自动载入；监控页也可直接“导入 JSON 配置”更新同一工作区。
+- 新增 `Him.Application.Monitoring`：
+  - `MonitoringConfigProjector`：将 `ProjectJsonConfig` 投影为 Modbus/S7 连接定义、设备/点位定义、采集点、报警规则和运行时配置映射。
+  - `MonitoringRuntime`：根据 JSON 配置创建 Modbus TCP/RTU/ASCII 或 S7 运行时及对应传输层（TCP/串口）。
+  - `MonitoringConnectionSession`：管理单连接运行会话（运行时、TrafficLogHub、日志收集、PointStorage、AlarmEngine、AcquisitionService），负责连接/断开、自动采集、单点读取、样本转发与资源释放。
+  - `ConnectionMonitorTabViewModel` / `DeviceMonitorViewModel` / `PointMonitorViewModel` / `MonitoringViewModel`：连接标签、设备卡片、点位实时值、趋势环缓冲（每点 600 点）、单读、总览曲线勾选、报警等级数量和日志集合。
+- 新增 WPF `MonitoringView`：
+  - 空状态：未导入配置或配置无连接时显示提示与导入按钮；无 `devices.view` 权限显示“权限不足”。
+  - 连接标签：按配置连接数生成标签；标签内顶部显示协议/连接/状态及“连接/断开”按钮，连接成功启动采集，断开释放运行时与采集资源。
+  - 设备区域：设备卡片顶部显示严重/高/中/低四档报警数量徽标与设备类型/ID；点位行显示总览勾选框、名称/ID/类型、实时值/单位、质量、更新时间、“单读”按钮；点击点位名选中点位。
+  - 曲线区域：右侧上下两块 ScottPlot.WPF `WpfPlot`，分别为“选中点位曲线”和“总览点位曲线”；总览曲线由左侧勾选点位控制，支持多序列图例与时间轴；仅在采样版本变化时重绘。
+  - 日志区域：每个连接底部左右分栏显示 Hex 报文日志与运行日志，最新在上，最多 300 条。
+  - 权限与生命周期：侧边栏新增“设备监控”；监控 ViewModel 为单例，退出登录/应用退出时统一停止所有监控会话。
+- 新增单元测试与集成测试：
+  - `MonitoringTests` 14 个：配置投影、协议标签、趋势环缓冲、值/质量/报警格式化、点位样本应用、报警等级计数、日志裁剪、空状态、工作区标签构建/重载、导入校验、权限拒绝、关闭清理、未连接单读、配置编辑器与工作区/监控同步。
+  - `MonitoringSessionTests`：使用本地模拟 Modbus TCP 从站验证真实连接 → 自动采集 → 数值/质量更新 → 趋势累积 → 报警等级统计 → Hex/运行日志 → 单读 → 断开清理全链路。
+
+### 验证结果
+
+- `dotnet build Him.sln`：成功，0 警告，0 错误。
+- `dotnet test tests/Him.Tests/Him.Tests.csproj`：140 个测试全部通过。
+- `Him.Desktop.exe` 实机 UI 自动化冒烟：登录后进入“设备监控”空状态正常，并可切换回“系统配置”页面。
+- WPF + ScottPlot 渲染冒烟：设备卡片、报警徽标、选中点位曲线、总览曲线与日志布局均可正常加载渲染。

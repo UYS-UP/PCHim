@@ -2,6 +2,7 @@ using System;
 using System.Windows;
 using Him.Application.Configuration;
 using Him.Application.Identity;
+using Him.Application.Monitoring;
 using Him.Application.Permissions;
 using Him.Application.Security;
 using Him.Desktop.Services;
@@ -42,19 +43,31 @@ namespace Him.Desktop
             containerRegistry.RegisterSingleton<IDialogPromptService, DialogPromptService>();
             containerRegistry.RegisterSingleton<IConfigFileService, ConfigFileService>();
             containerRegistry.RegisterSingleton<IConfigPromptService, ConfigPromptService>();
+            containerRegistry.RegisterSingleton<ConfigurationWorkspace>();
+            containerRegistry.RegisterSingleton<MonitoringViewModel>();
 
             ViewModelLocationProvider.Register<LoginView, LoginViewModel>();
             ViewModelLocationProvider.Register<PermissionView, PermissionViewModel>();
             ViewModelLocationProvider.Register<ConfigurationView, ConfigurationViewModel>();
+            ViewModelLocationProvider.Register<MonitoringView>(() => Container.Resolve<MonitoringViewModel>());
             ViewModelLocationProvider.Register<ShellWindow, ShellViewModel>();
 
             containerRegistry.RegisterForNavigation<LoginView>();
             containerRegistry.RegisterForNavigation<PermissionView>();
             containerRegistry.RegisterForNavigation<ConfigurationView>();
+            containerRegistry.RegisterForNavigation<MonitoringView>();
         }
 
         protected override void OnExit(ExitEventArgs e)
         {
+            try
+            {
+                Container.Resolve<MonitoringViewModel>().ShutdownAsync().GetAwaiter().GetResult();
+            }
+            catch
+            {
+            }
+
             try
             {
                 Container.Resolve<IAuthService>().LogoutAsync().GetAwaiter().GetResult();

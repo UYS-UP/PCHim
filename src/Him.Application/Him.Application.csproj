@@ -12,11 +12,20 @@
   <ItemGroup>
     <PackageReference Include="CommunityToolkit.Mvvm" Version="8.4.2" />
     <PackageReference Include="Microsoft.Bcl.TimeProvider" Version="8.0.0" />
+    <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" Version="8.0.3" />
+    <PackageReference Include="System.IO.Ports" Version="8.0.0" />
   </ItemGroup>
 
   <ItemGroup>
+    <ProjectReference Include="..\Him.Alarms\Him.Alarms.csproj" />
+    <ProjectReference Include="..\Him.Acquisition\Him.Acquisition.csproj" />
     <ProjectReference Include="..\Him.Configuration\Him.Configuration.csproj" />
+    <ProjectReference Include="..\Him.Connections\Him.Connections.csproj" />
+    <ProjectReference Include="..\Him.Core\Him.Core.csproj" />
+    <ProjectReference Include="..\Him.Modbus\Him.Modbus.csproj" />
     <ProjectReference Include="..\Him.Persistence\Him.Persistence.csproj" />
+    <ProjectReference Include="..\Him.S7\Him.S7.csproj" />
+    <ProjectReference Include="..\Him.Storage\Him.Storage.csproj" />
   </ItemGroup>
 
   <ItemGroup>

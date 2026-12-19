@@ -1,0 +1,439 @@
+using System;
+using System.Collections.Generic;
+using System.Threading;
+using System.Threading.Tasks;
+using Him.Acquisition;
+using Him.Alarms;
+using Him.Connections;
+using Him.Connections.Traffic;
+using Him.Core.Points;
+using Him.Storage;
+using Microsoft.Extensions.Logging;
+
+namespace Him.Application.Monitoring
+{
+    public sealed class MonitoringConnectionSession : IAsyncDisposable
+    {
+        private static readonly IReadOnlyDictionary<PointKey, PointAlarmSnapshot> EmptyAlarms =
+            new Dictionary<PointKey, PointAlarmSnapshot>();
+
+        private readonly MonitoringConnectionDefinition _definition;
+        private readonly TimeProvider _timeProvider;
+        private readonly MonitoringLogSink _logSink;
+        private readonly TrafficLogHub _trafficHub;
+        private MonitoringRuntime? _runtime;
+        private PointStorage? _storage;
+        private AlarmEngine? _alarm;
+        private AcquisitionService? _acquisition;
+        private ModbusAcquisitionSource? _modbusSource;
+        private S7AcquisitionSource? _s7Source;
+        private CancellationTokenSource? _trafficCts;
+        private Task? _trafficTask;
+        private long _singleReadSequence;
+        private bool _disposed;
+
+        public MonitoringConnectionSession(
+            MonitoringConnectionDefinition definition,
+            TimeProvider? timeProvider = null)
+        {
+            _definition = definition ?? throw new ArgumentNullException(nameof(definition));
+            _timeProvider = timeProvider ?? TimeProvider.System;
+            _logSink = new MonitoringLogSink(_timeProvider);
+            _trafficHub = new TrafficLogHub(_timeProvider, 256);
+            _logSink.EntryAdded += OnLogEntryAdded;
+        }
+
+        public event Action<MonitoringLogEntry>? RuntimeLogAdded;
+
+        public event Action<TrafficLogEntry>? TrafficFrameAdded;
+
+        public event Action<PointUpdateBatch>? SamplesCommitted;
+
+        public MonitoringConnectionDefinition Definition => _definition;
+
+        public ConnectionState State => _runtime?.State ?? ConnectionState.Disconnected;
+
+        public bool IsConnected => State == ConnectionState.Connected;
+
+        public async Task<MonitoringOperationResult> ConnectAsync(CancellationToken cancellationToken = default)
+        {
+            if (_disposed || _runtime != null)
+            {
+                return MonitoringOperationResult.Fail("监控会话已释放或已经存在连接运行时。");
+            }
+
+            _logSink.Write(LogLevel.Information, "监控", $"开始连接 {_definition.ConnectionId}（{_definition.ProtocolLabel}）...");
+            StartTrafficReader();
+            try
+            {
+                _runtime = MonitoringRuntime.Create(_definition.Config, _logSink, _trafficHub);
+                var result = await _runtime.ConnectAsync(cancellationToken).ConfigureAwait(false);
+                if (!result.IsSuccess)
+                {
+                    _logSink.Write(LogLevel.Error, "监控", $"连接失败：{result.ErrorMessage}");
+                    await CleanupAsync().ConfigureAwait(false);
+                    return result;
+                }
+
+                CreatePipeline();
+                _acquisition!.Start();
+                _logSink.Write(LogLevel.Information, "监控", $"连接成功，采集已启动（点位 {_definition.Points.Count} 个）。");
+                return MonitoringOperationResult.Ok();
+            }
+            catch (Exception ex)
+            {
+                _logSink.Write(LogLevel.Error, "监控", "连接过程异常", ex);
+                await CleanupAsync().ConfigureAwait(false);
+                return MonitoringOperationResult.Fail($"连接失败：{ex.Message}");
+            }
+        }
+
+        public async Task<PointSample> ReadSinglePointAsync(
+            MonitoringPointDefinition point,
+            CancellationToken cancellationToken = default)
+        {
+            if (point == null)
+            {
+                throw new ArgumentNullException(nameof(point));
+            }
+
+            if (_runtime == null || _runtime.State != ConnectionState.Connected || _storage == null)
+            {
+                var unavailable = CreateBadSample(point, "连接未建立，无法单读。");
+                _logSink.Write(LogLevel.Warning, "监控", $"单读 {point.DeviceId}/{point.PointId} 失败：连接未建立。");
+                return unavailable;
+            }
+
+            try
+            {
+                PointSample sample;
+                if (point.ModbusPoint != null && _modbusSource != null)
+                {
+                    var group = new ModbusAcquisitionGroup(
+                        $"single|{point.Key}",
+                        point.IntervalMs,
+                        new[] { point.ModbusPoint },
+                        point.ModbusPoint.DeviceId,
+                        point.ModbusPoint.UnitId,
+                        point.ModbusPoint.RegisterType,
+                        point.ModbusPoint.Address,
+                        point.ModbusPoint.Quantity);
+                    var result = await _modbusSource.ExecuteAsync(group, cancellationToken).ConfigureAwait(false);
+                    sample = result.Samples.Count > 0
+                        ? result.Samples[0]
+                        : CreateBadSample(point, "单读未返回样本。");
+                }
+                else if (point.S7Point != null && _s7Source != null)
+                {
+                    var group = new S7AcquisitionGroup(
+                        $"single|{point.Key}",
+                        point.IntervalMs,
+                        new[] { point.S7Point },
+                        point.S7Point.DeviceId);
+                    var result = await _s7Source.ExecuteAsync(group, cancellationToken).ConfigureAwait(false);
+                    sample = result.Samples.Count > 0
+                        ? result.Samples[0]
+                        : CreateBadSample(point, "单读未返回样本。");
+                }
+                else
+                {
+                    sample = CreateBadSample(point, "点位协议类型与连接不匹配。");
+                }
+
+                var storage = _storage;
+                if (storage != null)
+                {
+                    await storage.EnqueueAsync(new PointUpdateBatch(new[] { sample }), cancellationToken).ConfigureAwait(false);
+                    await storage.FlushAsync(cancellationToken).ConfigureAwait(false);
+                }
+
+                if (sample.Quality == PointQuality.Good)
+                {
+                    _logSink.Write(LogLevel.Information, "监控", $"单读 {point.DeviceId}/{point.PointId} 成功。");
+                }
+                else
+                {
+                    _logSink.Write(LogLevel.Warning, "监控", $"单读 {point.DeviceId}/{point.PointId} 失败：{sample.ErrorMessage}");
+                }
+
+                return sample;
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                _logSink.Write(LogLevel.Error, "监控", $"单读 {point.DeviceId}/{point.PointId} 异常", ex);
+                return CreateBadSample(point, ex.Message);
+            }
+        }
+
+        public IReadOnlyDictionary<PointKey, PointAlarmSnapshot> GetAlarmSnapshot()
+        {
+            return _alarm?.GetSnapshot() ?? EmptyAlarms;
+        }
+
+        public async ValueTask DisposeAsync()
+        {
+            await CleanupAsync().ConfigureAwait(false);
+        }
+
+        private void CreatePipeline()
+        {
+            if (_runtime == null)
+            {
+                throw new InvalidOperationException("连接运行时尚未创建。");
+            }
+
+            var storage = new PointStorage(_timeProvider, _logSink.For<PointStorage>());
+            storage.BatchCommitted += OnStorageBatchCommitted;
+            _storage = storage;
+
+            var rules = new List<PointAlarmRule>();
+            foreach (var point in _definition.Points)
+            {
+                if (point.AlarmRule != null)
+                {
+                    rules.Add(point.AlarmRule);
+                }
+            }
+
+            _alarm = new AlarmEngine(rules, _timeProvider, _logSink.For<AlarmEngine>());
+            IAcquisitionSource source;
+            if (_runtime.IsModbus)
+            {
+                var points = new List<ModbusAcquisitionPoint>();
+                foreach (var point in _definition.Points)
+                {
+                    if (point.ModbusPoint != null)
+                    {
+                        points.Add(point.ModbusPoint);
+                    }
+                }
+
+                _modbusSource = new ModbusAcquisitionSource(
+                    _runtime.ModbusRuntime!,
+                    points,
+                    _timeProvider,
+                    _logSink.For<ModbusAcquisitionSource>());
+                source = _modbusSource;
+            }
+            else
+            {
+                var points = new List<S7AcquisitionPoint>();
+                foreach (var point in _definition.Points)
+                {
+                    if (point.S7Point != null)
+                    {
+                        points.Add(point.S7Point);
+                    }
+                }
+
+                _s7Source = new S7AcquisitionSource(
+                    _runtime.S7Runtime!,
+                    points,
+                    _timeProvider);
+                source = _s7Source;
+            }
+
+            _acquisition = new AcquisitionService(storage, new[] { source }, _timeProvider, _logSink.For<AcquisitionService>());
+        }
+
+        private void OnStorageBatchCommitted(PointUpdateBatch batch)
+        {
+            try
+            {
+                SamplesCommitted?.Invoke(batch);
+            }
+            catch (Exception ex)
+            {
+                _logSink.Write(LogLevel.Error, "监控", "样本提交事件处理异常", ex);
+            }
+
+            var alarm = _alarm;
+            if (alarm != null)
+            {
+                _ = ForwardToAlarmAsync(alarm, batch);
+            }
+        }
+
+        private async Task ForwardToAlarmAsync(AlarmEngine alarm, PointUpdateBatch batch)
+        {
+            try
+            {
+                await alarm.PostSamplesAsync(batch.Samples).ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                if (!_disposed)
+                {
+                    _logSink.Write(LogLevel.Error, "监控", "转发报警样本异常", ex);
+                }
+            }
+        }
+
+        private void StartTrafficReader()
+        {
+            _trafficCts = new CancellationTokenSource();
+            var token = _trafficCts.Token;
+            _trafficTask = Task.Run(async () =>
+            {
+                try
+                {
+                    while (await _trafficHub.Reader.WaitToReadAsync(token).ConfigureAwait(false))
+                    {
+                        while (_trafficHub.Reader.TryRead(out var frame))
+                        {
+                            if (frame == null)
+                            {
+                                continue;
+                            }
+
+                            try
+                            {
+                                TrafficFrameAdded?.Invoke(new TrafficLogEntry(frame));
+                            }
+                            catch (Exception ex)
+                            {
+                                _logSink.Write(LogLevel.Error, "监控", "报文日志订阅处理异常", ex);
+                            }
+                        }
+                    }
+                }
+                catch (OperationCanceledException)
+                {
+                }
+                catch (Exception ex)
+                {
+                    _logSink.Write(LogLevel.Error, "监控", "报文日志读取异常", ex);
+                }
+            }, token);
+        }
+
+        private async Task StopTrafficReaderAsync()
+        {
+            var cts = _trafficCts;
+            var task = _trafficTask;
+            _trafficCts = null;
+            _trafficTask = null;
+            if (cts == null)
+            {
+                return;
+            }
+
+            cts.Cancel();
+            if (task != null)
+            {
+                try
+                {
+                    await task.ConfigureAwait(false);
+                }
+                catch (OperationCanceledException)
+                {
+                }
+            }
+
+            cts.Dispose();
+        }
+
+        private async Task CleanupAsync()
+        {
+            if (_disposed)
+            {
+                return;
+            }
+
+            _disposed = true;
+            _logSink.Write(LogLevel.Information, "监控", "正在停止采集并断开连接...");
+
+            var acquisition = _acquisition;
+            _acquisition = null;
+            if (acquisition != null)
+            {
+                try
+                {
+                    await acquisition.DisposeAsync().ConfigureAwait(false);
+                }
+                catch (Exception ex)
+                {
+                    _logSink.Write(LogLevel.Error, "监控", "停止采集异常", ex);
+                }
+            }
+
+            var storage = _storage;
+            _storage = null;
+            if (storage != null)
+            {
+                storage.BatchCommitted -= OnStorageBatchCommitted;
+            }
+
+            var runtime = _runtime;
+            _runtime = null;
+            if (runtime != null)
+            {
+                try
+                {
+                    await runtime.DisposeAsync().ConfigureAwait(false);
+                }
+                catch (Exception ex)
+                {
+                    _logSink.Write(LogLevel.Error, "监控", "断开连接异常", ex);
+                }
+            }
+
+            var alarm = _alarm;
+            _alarm = null;
+            if (alarm != null)
+            {
+                try
+                {
+                    await alarm.DisposeAsync().ConfigureAwait(false);
+                }
+                catch (Exception ex)
+                {
+                    _logSink.Write(LogLevel.Error, "监控", "释放报警引擎异常", ex);
+                }
+            }
+
+            if (storage != null)
+            {
+                try
+                {
+                    await storage.DisposeAsync().ConfigureAwait(false);
+                }
+                catch (Exception ex)
+                {
+                    _logSink.Write(LogLevel.Error, "监控", "释放点位存储异常", ex);
+                }
+            }
+
+            _modbusSource = null;
+            _s7Source = null;
+            await StopTrafficReaderAsync().ConfigureAwait(false);
+            _logSink.Write(LogLevel.Information, "监控", "已断开连接。");
+        }
+
+        private PointSample CreateBadSample(MonitoringPointDefinition point, string errorMessage)
+        {
+            return new PointSample(
+                point.Key.ConnectionId,
+                point.DeviceId,
+                point.PointId,
+                point.Name,
+                point.Unit,
+                point.DataType,
+                PointValue.Empty,
+                PointQuality.Bad,
+                _timeProvider.GetUtcNow().UtcDateTime,
+                Interlocked.Increment(ref _singleReadSequence),
+                TimeSpan.Zero,
+                errorMessage);
+        }
+
+        private void OnLogEntryAdded(MonitoringLogEntry entry)
+        {
+            RuntimeLogAdded?.Invoke(entry);
+        }
+    }
+}

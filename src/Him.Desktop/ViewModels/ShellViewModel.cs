@@ -2,6 +2,7 @@ using System.Threading.Tasks;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Him.Application.Identity;
+using Him.Application.Monitoring;
 using Him.Desktop.Events;
 using Him.Desktop.Regions;
 using Him.Persistence.Entities;
@@ -15,16 +16,19 @@ namespace Him.Desktop.ViewModels
         private readonly IRegionManager _regionManager;
         private readonly IAuthService _authService;
         private readonly IEventAggregator _eventAggregator;
+        private readonly MonitoringViewModel _monitoringViewModel;
         private bool _initialized;
 
         public ShellViewModel(
             IRegionManager regionManager,
             IAuthService authService,
-            IEventAggregator eventAggregator)
+            IEventAggregator eventAggregator,
+            MonitoringViewModel monitoringViewModel)
         {
             _regionManager = regionManager;
             _authService = authService;
             _eventAggregator = eventAggregator;
+            _monitoringViewModel = monitoringViewModel;
             _eventAggregator.GetEvent<UserLoggedInEvent>().Subscribe(OnUserLoggedIn);
         }
 
@@ -53,6 +57,12 @@ namespace Him.Desktop.ViewModels
         }
 
         [RelayCommand]
+        private void NavigateMonitoring()
+        {
+            _regionManager.RequestNavigate(RegionNames.ContentRegion, nameof(Views.MonitoringView));
+        }
+
+        [RelayCommand]
         private void NavigatePermission()
         {
             _regionManager.RequestNavigate(RegionNames.ContentRegion, nameof(Views.PermissionView));
@@ -67,6 +77,14 @@ namespace Him.Desktop.ViewModels
         [RelayCommand]
         private async Task LogoutAsync()
         {
+            try
+            {
+                await _monitoringViewModel.ShutdownAsync();
+            }
+            catch
+            {
+            }
+
             await _authService.LogoutAsync();
             IsLoggedIn = false;
             CurrentUserText = string.Empty;

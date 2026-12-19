@@ -315,14 +315,44 @@ Him.S7
 - 搜索通过节点 `Matches` 与递归 `ApplyFilter` 实现：保留匹配节点及其祖先路径，匹配父节点时其子节点全部可见，清空搜索恢复完整树；节点属性变化标记 `IsDirty`（忽略选择/展开/可见性变化），界面显示“未保存”标记。
 - 权限不足时 `ConfigurationViewModel.Initialize()` 清空编辑树并阻止全部命令；Desktop 注册 `ConfigFileService`、`ConfigPromptService`，并导航注册 `ConfigurationView`。
 
-## 13. 当前限制
+## 13. 设备监控界面（WPF + ScottPlot）
+
+### 配置来源与生命周期
+
+- `ConfigurationWorkspace` 是配置页与监控页之间的共享配置快照，包含 `CurrentConfig`、`SourcePath` 与递增 `Version`。
+- 配置页加载/保存成功后调用 `SetConfig`；配置页重新进入时若工作区版本变化且当前不脏，则自动重载工作区配置；监控页导入 JSON 后也写入工作区，并可用 `ConfigurationViewModel` 在同一次会话中继续编辑。
+- 监控 ViewModel 注册为 Desktop 单例；`MonitoringView` 每次 `Loaded` 时调用 `Initialize()` 检查 `devices.view` 权限并同步工作区版本；`ShutdownAsync()` 在退出登录和应用退出时统一调用，逐个停止会话。
+
+### 运行时接入与会话
+
+- `MonitoringConfigProjector.Project` 把 `ProjectJsonConfig` 转换为 `MonitoringConnectionDefinition`：
+  - 每个点位映射为 `ModbusAcquisitionPoint` 或 `S7AcquisitionPoint`（含数据类型、字节序、地址、周期），同时根据 `AlarmJsonConfig` 生成 `PointAlarmRule`，不修改纯配置 DTO。
+  - `MonitoringRuntime.Create` 根据连接类型构造 `ModbusConnectionRuntime`/`S7ConnectionRuntime` 及 `TcpTransport`/`SerialTransport`，并把连接运行时、传输层日志统一接入 `MonitoringLogSink`。
+- `MonitoringConnectionSession` 在连接时创建完整管道：`TrafficLogHub`（报文）→ `PointStorage` → `AlarmEngine`，`AcquisitionService` 使用现有 Modbus/S7 采集源按配置周期自动采集；`PointStorage.BatchCommitted` 样本同时投递给 UI 会话更新和 `AlarmEngine.PostSamplesAsync`。
+- 单读：用该点位单独构造 `ModbusAcquisitionGroup` / `S7AcquisitionGroup` 并调用现有采集源 `ExecuteAsync`，结果写入同一个 `PointStorage`，因此单读同样更新实时值、趋势和报警。
+- 断开/失败：按采集停止 → 取消存储订阅 → 释放连接运行时 → 释放报警/存储 → 停止报文读取的顺序清理；会话内所有后台线程在释放时终止。
+
+### 线程与 UI 更新
+
+- `MonitoringViewModel` 在 UI 线程 `Initialize/ApplyConfiguration` 时捕获 `SynchronizationContext`；`ConnectionMonitorTabViewModel` 把它作为 `_uiContext`，后台存储/日志/报文事件通过 `PostToUi` 回到 UI 线程更新 `ObservableCollection` 与点位 ViewModel。
+- 连接状态、自动重连状态和报警等级数量由 `MonitoringView` 的 250ms `DispatcherTimer` 调用 `MonitoringViewModel.Refresh()` 轮询更新；报警数量使用 `AlarmEngine.GetSnapshot()`，按点位归属设备汇总严重/高/中/低四档。
+- 每个点位 `PointTrendBuffer` 是固定容量 600 的环形缓冲（仅存有效数值，忽略 NaN/Infinity）；趋势控件只在选中点位/勾选集合或版本变化时清空并重建 ScottPlot 序列，避免每个刷新周期无意义重绘。
+
+### WPF 控件
+
+- `TrendPlotControl`：封装 `ScottPlot.WPF.WpfPlot`，支持 `SelectedPoint`（读取 `Tab.SelectedPoint`）与 `Overview`（汇总 `IsTrendChecked` 点位）两种模式；时间轴使用 `Axes.DateTimeTicksBottom()` + OADate，总览模式显示图例；颜色按点位 `TrendColorIndex` 从固定工业色调色板取色。
+- 日志：`MonitoringLogSink` 记录运行时日志（限制 300 条），`TrafficLogEntry` 格式化 Hex 帧（TX/RX）；标签页内左右分栏 `ListBox` 最新置顶展示，新增时裁剪尾部。
+- 布局：`MonitoringView` 的空状态与权限不足页复用卡片样式；连接内容为“顶部状态栏 + 设备/曲线中部 + 底部日志区”；设备卡片报警徽标使用四色（严重红/高橙/中琥珀/低钢蓝），无报警时降低透明度。
+
+## 14. 当前限制
 
 - 单在途请求，未实现多请求流水线。
 - `ProjectJsonConfig` 到运行时配置/点位描述符的投影层尚未接入运行时；当前 JSON 配置模块只负责反序列化与校验。
 - 设备离线门控/重试熔断尚未接入 Modbus/S7 连接运行时的每次操作入口；`DeviceHealthJsonConfig` 字段与校验已准备。
 - 报警引擎与存储尚未由统一引导层自动串联（当前通过 `BatchCommitted` 事件或手动转发衔接）。
 - WPF 用户/权限数据当前为内存模拟仓储，尚未接入 SQLite/MySQL；应用异常退出时在线状态不会自动清理，后续可加会话超时/启动重置。
-- WPF 当前实现登录、权限控制与系统配置编辑器，设备/采集/报警/报文监视界面尚未接入；配置编辑器当前只完成 JSON 文件级的加载、校验、编辑与保存，尚未把编辑结果热重载到运行中的连接/采集服务。
+- WPF 当前实现登录、权限控制、系统配置编辑器与设备监控页面；监控页支持连接/断开、自动采集展示、单读、实时曲线、报警数量与 Hex/运行日志，但尚未提供写点位、报警确认、历史存储/导出与独立报警查看页面。配置编辑器仍为文件级加载/保存，运行中的监控会话在重新进入页面时按工作区配置重建，未提供配置热重载或运行中增量应用。
+- 监控趋势每点位仅保留最近 600 个数值点，报警与运行日志为内存有限缓冲；监控会话当前只做读/监视，不提供写点位操作，也未接入持久化历史数据。
 - 无连接管理器；Modbus/S7 现有运行时配置仍由代码构造，后续从 JSON 配置投影生成。
 - 未实现句柄/租约。
 - 串口 RTS 目前通过 `SerialPortConfig.RtsEnable` 在打开时设置，未提供运行时动态切换接口。

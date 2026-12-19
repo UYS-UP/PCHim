@@ -63,6 +63,9 @@
                     <TextBlock Text="功能导航"
                                Style="{StaticResource SecondaryTextStyle}"
                                Margin="12,8,0,8" />
+                    <Button Content="设备监控"
+                            Style="{StaticResource NavButtonStyle}"
+                            Command="{Binding NavigateMonitoringCommand}" />
                     <Button Content="权限控制"
                             Style="{StaticResource NavButtonStyle}"
                             Command="{Binding NavigatePermissionCommand}" />

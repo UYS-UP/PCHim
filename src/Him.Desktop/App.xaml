@@ -12,6 +12,7 @@
             <BooleanToVisibilityConverter x:Key="BooleanToVisibilityConverter" />
             <converters:InverseBooleanToVisibilityConverter x:Key="InverseBooleanToVisibilityConverter" />
             <converters:InverseBooleanConverter x:Key="InverseBooleanConverter" />
+            <converters:CountToOpacityConverter x:Key="CountToOpacityConverter" />
         </ResourceDictionary>
     </Application.Resources>
 </prism:PrismApplication>

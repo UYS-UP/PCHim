@@ -21,16 +21,20 @@ namespace Him.Application.Configuration
         private readonly IPermissionService _permissionService;
         private readonly IConfigFileService _fileService;
         private readonly IConfigPromptService _promptService;
+        private readonly ConfigurationWorkspace? _workspace;
         private bool _syncingSelection;
+        private long _workspaceVersion = -1;
 
         public ConfigurationViewModel(
             IPermissionService permissionService,
             IConfigFileService fileService,
-            IConfigPromptService promptService)
+            IConfigPromptService promptService,
+            ConfigurationWorkspace? workspace = null)
         {
             _permissionService = permissionService ?? throw new ArgumentNullException(nameof(permissionService));
             _fileService = fileService ?? throw new ArgumentNullException(nameof(fileService));
             _promptService = promptService ?? throw new ArgumentNullException(nameof(promptService));
+            _workspace = workspace;
         }
 
         public ObservableCollection<ConnectionNodeViewModel> Connections { get; } = new ObservableCollection<ConnectionNodeViewModel>();
@@ -76,6 +80,30 @@ namespace Him.Application.Configuration
             HasPermission = _permissionService.HasPermission(PermissionCodes.ConfigManage);
             if (HasPermission)
             {
+                if (_workspace != null)
+                {
+                    var version = _workspace.Version;
+                    var config = _workspace.CurrentConfig;
+                    var shouldLoad = config != null &&
+                                     (Connections.Count == 0 || (!IsDirty && version != _workspaceVersion));
+                    if (shouldLoad)
+                    {
+                        try
+                        {
+                            ApplyProject(config!);
+                            CurrentFileText = _workspace.SourcePath ?? "未加载配置文件";
+                            IsDirty = false;
+                            StatusMessage = "已从工作区载入配置。";
+                        }
+                        catch (InvalidOperationException ex)
+                        {
+                            ErrorMessage = $"应用配置失败：{ex.Message}";
+                        }
+                    }
+
+                    _workspaceVersion = version;
+                }
+
                 return;
             }
 
@@ -209,6 +237,11 @@ namespace Him.Application.Configuration
             CurrentFileText = path;
             IsDirty = false;
             StatusMessage = $"已加载配置：{path}";
+            _workspace?.SetConfig(result.Config, path);
+            if (_workspace != null)
+            {
+                _workspaceVersion = _workspace.Version;
+            }
         }
 
         [RelayCommand]
@@ -278,6 +311,11 @@ namespace Him.Application.Configuration
             CurrentFileText = path;
             IsDirty = false;
             StatusMessage = $"配置已保存：{path}";
+            _workspace?.SetConfig(project, path);
+            if (_workspace != null)
+            {
+                _workspaceVersion = _workspace.Version;
+            }
         }
 
         [RelayCommand]
