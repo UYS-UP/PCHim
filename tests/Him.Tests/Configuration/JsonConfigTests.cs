@@ -180,6 +180,7 @@ public class JsonConfigTests
         Assert.That(tcpPoint.ByteOrder, Is.EqualTo(PointByteOrderJsonConfig.BigEndianWordSwap));
         Assert.That(tcpPoint.Access, Is.EqualTo(PointAccessJsonConfig.ReadOnly));
         Assert.That(tcpPoint.Alarm!.DelayMs, Is.EqualTo(1000));
+        Assert.That(tcpPoint.Alarm.LatchUntilAcknowledged, Is.True);
         Assert.That(tcpPoint.Alarm.Thresholds.HighHigh!.Value, Is.EqualTo(100));
         Assert.That(tcpPoint.Alarm.Thresholds.HighHigh.Level, Is.EqualTo(AlarmLevelJsonConfig.Critical));
         Assert.That(tcpPoint.Acquisition!.IntervalMs, Is.EqualTo(1000));
@@ -425,6 +426,24 @@ public class JsonConfigTests
         Assert.That(text, Does.Contain("非 Bool 类型点位 BitOffset 必须为 0"));
         Assert.That(text, Does.Contain("非 DataBlock 区域 DbNumber 必须为 0"));
         Assert.That(text, Does.Contain("必须且只能配置 1 个设备"));
+    }
+
+    [Test]
+    public void Validation_Validates_Device_Health_Config()
+    {
+        var project = CreateValidProject();
+        var device = ((ModbusTcpConnectionJsonConfig)project.Connections[0]).Devices[0];
+        device.Health = new DeviceHealthJsonConfig
+        {
+            RetryCount = -1,
+            OfflineThreshold = 0,
+            OfflineProbeIntervalMs = 0
+        };
+
+        var text = JoinErrors(project);
+        Assert.That(text, Does.Contain("RetryCount 不能小于 0"));
+        Assert.That(text, Does.Contain("OfflineThreshold 必须大于 0"));
+        Assert.That(text, Does.Contain("OfflineProbeIntervalMs 必须大于 0"));
     }
 
     [Test]

@@ -125,7 +125,18 @@ namespace Him.Configuration
 
         public string Name { get; set; } = string.Empty;
 
+        public DeviceHealthJsonConfig Health { get; set; } = new DeviceHealthJsonConfig();
+
         public List<PointJsonConfig> Points { get; set; } = new List<PointJsonConfig>();
+    }
+
+    public sealed class DeviceHealthJsonConfig
+    {
+        public int RetryCount { get; set; } = 1;
+
+        public int OfflineThreshold { get; set; } = 3;
+
+        public int OfflineProbeIntervalMs { get; set; } = 10000;
     }
 
     public sealed class ModbusDeviceJsonConfig : DeviceJsonConfig
@@ -145,6 +156,8 @@ namespace Him.Configuration
     public sealed class AlarmJsonConfig
     {
         public bool Enabled { get; set; }
+
+        public bool LatchUntilAcknowledged { get; set; } = true;
 
         public double Deadband { get; set; }
 

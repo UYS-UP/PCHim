@@ -230,11 +230,48 @@ Him.S7
 - `PointSample` 为 `readonly struct`：`ConnectionId / DeviceId / PointId / Name / Unit / DataType / Value / Quality / TimestampUtc / Sequence / SampleDuration / ErrorMessage`；不包含报警状态。
 - 采样成功 `Quality=Good`；失败 `Quality=Bad`、`Value=Empty` 并带错误信息；超时未更新可标记 `Stale/Unknown`。
 
-## 10. 当前限制
+## 10. 采集、存储与报警
+
+### TimeProvider
+
+- 新模块统一注入 `TimeProvider`；`netstandard2.1` 类库通过 `Microsoft.Bcl.TimeProvider` 使用，采样时间戳、调度、报警延时和测试时间推进都不直接依赖系统时钟。
+- 测试使用 `TestTimeProvider` 手动推进时间并触发 `ITimer`。
+
+### 采集 Him.Acquisition
+
+- `AcquisitionService` 为每条连接创建一个 `GroupState` 调度循环：
+  - 分组初始 `NextDue = now`，到期执行源采集并等待完成；
+  - 执行完成后 `NextDue += IntervalMs`，并跳过所有 `NextDue <= now` 的过期周期，不补采、不重叠；
+  - 每个连接同一时刻只有一个采集请求在途；每个源只通过对应运行时读写接口取数。
+- Modbus 计划：同 `Connection + Device/UnitId + IntervalMs + RegisterType` 分桶，按地址排序合并连续/重叠地址，寄存器每次最多 125、线圈/离散输入每次最多 2000，超限拆分。
+- S7 计划：按 `DeviceId + IntervalMs` 分组，组内构造 `S7ReadItem` 批量读取，PDU 拆分由 S7 运行时处理；Bool 读取对应字节后按 BitOffset 解码。
+- `PointValueCodec`：统一处理字节序 `BigEndian/LittleEndian/BigEndianWordSwap/LittleEndianByteSwap`、Modbus 寄存器/线圈、S7 String[2+n] 与位、数值类型解码。
+- 绑定配置新增 `DeviceHealthJsonConfig`（`retryCount/offlineThreshold/offlineProbeIntervalMs`）并完成校验；**设备运行时离线门控/重试熔断尚未接入连接运行时**，作为下一步实现。
+
+### 存储 Him.Storage
+
+- `PointUpdateBatch` 承载批量 `PointSample`，`PointStorage` 使用有界 Channel 与单消费者。
+- 双缓冲：写缓冲复制当前 front 后应用批次，更新整批完成后在短锁内交换 `front/back`；读取方拿 front 快照，不看到半批状态。
+- 每个点位只保留最新一份 `PointSample`，按 `(TimestampUtc, Sequence)` 比较，旧时间戳样本丢弃；不保留历史。
+- `FlushAsync` 用于等待队列中此前批次处理完成；`BatchCommitted` 在交换后发布实际接受的样本批次，供报警引擎消费。
+
+### 报警 Him.Alarms
+
+- `AlarmEngine` 单消费者处理样本批次、定时器消息、确认命令与刷新屏障；内部按点位评估四个阈值条件，外部每个点位只输出一个最高等级报警快照。
+- 状态：`ActiveUnacknowledged / ActiveAcknowledged / ReturnedUnacknowledged / Normal`（快照只包含非 Normal）。
+- 触发延时 `DelayMs` 通过 `TimeProvider.CreateTimer` 实现，只做触发延时；Pending 期间值恢复则取消。
+- 回差按阈值方向判断：高限恢复需低于 `阈值 - Deadband`，低限恢复需高于 `阈值 + Deadband`。
+- 每个点位一个最高等级（Level 优先，同级按 HighHigh > LowLow > High > Low 排序）；升级重置确认并触发 `Escalated` 事件，降级保留确认状态。
+- `LatchUntilAcknowledged=true`：值恢复但未确认时进入 `ReturnedUnacknowledged`，确认后回 Normal；关闭锁存时恢复直接回 Normal。
+- 事件：`Raised / Escalated / Acknowledged / Returned / Cleared`；无数据库，无报警历史持久化。
+
+## 11. 当前限制
 
 - 单在途请求，未实现多请求流水线。
 - `ProjectJsonConfig` 到运行时配置/点位描述符的投影层尚未接入运行时；当前 JSON 配置模块只负责反序列化与校验。
+- 设备离线门控/重试熔断尚未接入 Modbus/S7 连接运行时的每次操作入口；`DeviceHealthJsonConfig` 字段与校验已准备。
+- 报警引擎与存储尚未由统一引导层自动串联（当前通过 `BatchCommitted` 事件或手动转发衔接）。
 - 无连接管理器；Modbus/S7 现有运行时配置仍由代码构造，后续从 JSON 配置投影生成。
-- 未实现句柄/租约、点位缓存和采集调度器。
+- 未实现句柄/租约。
 - 串口 RTS 目前通过 `SerialPortConfig.RtsEnable` 在打开时设置，未提供运行时动态切换接口。
 - S7 当前仅面向模拟 S7-1500（Rack 0、Slot 1），未做多型号兼容和路由扩展。

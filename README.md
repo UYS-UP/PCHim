@@ -7,6 +7,9 @@
 - `src/Him.Core`：`netstandard2.1`，基础类型（`ByteBuffer`、`PointValue`、`PointSample`）。
 - `src/Him.Configuration`：`netstandard2.1`，纯 JSON 配置模型（统一 `*JsonConfig` 后缀）、多态自定义 Converter、配置校验和加载入口，不引用运行时协议或传输层。
 - `src/Him.Connections`：`netstandard2.1`，公共传输抽象、TCP 传输、泛型优先级邮箱和连接生命周期内核（含自动重连）。
+- `src/Him.Acquisition`：`netstandard2.1`，采集计划/分组、Modbus/S7 采集源与串行调度器。
+- `src/Him.Storage`：`netstandard2.1`，双缓冲点位最新值存储（单消费者串行处理批量更新）。
+- `src/Him.Alarms`：`netstandard2.1`，基于 TimeProvider 的点位报警引擎（最高等级、触发延时、回差、锁存/确认）。
 - `src/Him.Modbus`：`netstandard2.1`，Modbus 配置、结果结构、设备运行时、串口传输、Modbus 帧编解码和连接运行时。
 - `src/Him.S7`：`netstandard2.1`，S7 配置、地址、结果、设备运行时、TPKT/COTP/S7comm 协议栈和 S7-1500 连接运行时。
 - `tests/Him.Tests`：`net10.0`，NUnit 单元测试，使用 NLog 注入日志。
@@ -29,6 +32,9 @@ dotnet run --project tests/Him.ConsoleTests/Him.ConsoleTests.csproj
 - S7-1500：TPKT + COTP + S7comm 协议栈；**连接成功必须 TCP + COTP + Setup Communication 握手全部成功**；批量多 Item 读/写，按协商 PDU 长度拆分；支持字节与 Bit 读写项；写后回读开关默认开启；Header 级与 Item 级分级错误。
 - JSON 配置：通过自定义 Converter 按 `"type"` 多态区分 `modbusTcp / modbusRtu / modbusAscii / s7` 连接与 `modbus / s7` 点位；配置包含设备、点位权限、单位、字节序、采集间隔、报警阈值/回差/延时/等级，统一校验后供运行时投影使用。
 - 运行时采样值：`PointValue` 使用 `PointValueKind + ulong + string + byte[]` 存储，不使用 `object` 装箱；`PointSample` 记录连接/设备/点位、名称、单位、数据类型、值、质量、时间戳、序号、采样耗时和错误信息，不包含报警状态。
+- 采集与存储：`AcquisitionService` 每连接单 worker 串行调度，按到期时间执行并跳过已错过周期；Modbus 合并同从站/同周期/同寄存器类型连续地址并限制 125 寄存器/2000 位，S7 按设备/周期批量读取；结果批量写入 `PointStorage`。
+- `PointStorage` 使用双缓冲，单消费者按时间戳/序号只保留每个点位最新 `PointSample`，向后发布不可变快照；提供 `BatchCommitted` 事件供报警层消费。
+- 报警：`AlarmEngine` 每点位只输出一个最高等级报警，支持触发延时（`TimeProvider` 定时器）、回差、`latchUntilAcknowledged`（默认 true）、按点位确认、事件通知；不接数据库，不把报警状态放进采样值。
 - 日志通过 `ILogger` 注入，测试使用 NLog。
 
 ## 测试约定

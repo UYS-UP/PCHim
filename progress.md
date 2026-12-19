@@ -8,7 +8,9 @@
 - 阶段 4：自动重连（已完成）与设备采集调度（待开始）
 - 阶段 5：公共连接内核抽取与 S7-1500 支持（已完成）
 - 阶段 6：JSON 配置模型与采样值基础类型（已完成）
-- 阶段 7：WPF + Prism 界面与持久化（待开始）
+- 阶段 7：采集调度、双缓冲存储与报警引擎（已完成）
+- 阶段 8：设备离线熔断接入运行时与统一引导层（待开始）
+- 阶段 9：WPF + Prism 界面与持久化（待开始）
 
 ## 阶段 1：Modbus TCP 核心运行时
 
@@ -80,8 +82,26 @@
 - `dotnet test tests/Him.Tests/Him.Tests.csproj`：87 个测试全部通过。
 - 控制台测试：Modbus TCP、串口 RTU/ASCII、S7-1500 保持通过。
 
+## 阶段 7：采集调度、双缓冲存储与报警引擎
+
+### 已完成
+
+- `Him.Core`：`PointKey`、运行时 `PointAccess/PointByteOrder`；`PointSample` 保持无报警状态。
+- `Him.Configuration`：`AlarmJsonConfig.LatchUntilAcknowledged`（默认 true）、`DeviceHealthJsonConfig` 及校验。
+- `Him.Storage`：`PointStorage` 单消费者、双缓冲、只保留最新样本、时间戳/序号比较、`FlushAsync`、`BatchCommitted` 事件。
+- `Him.Alarms`：`AlarmEngine`（TimeProvider 定时器、最高等级单报警、触发延时、回差、锁存确认、Raised/Escalated/Acknowledged/Returned/Cleared 事件、快照查询）。
+- `Him.Acquisition`：Modbus/S7 采集计划分组、`PointValueCodec` 解码（含字节序）、`ModbusAcquisitionSource`/`S7AcquisitionSource`、`AcquisitionService` 单连接串行调度并跳过过期周期。
+- 测试：Storage 5 个、Alarms 6 个、Acquisition 7 个、配置补充 2 个；使用 `TestTimeProvider` 验证延时/定时/调度。
+
+### 验证结果
+
+- `dotnet build Him.sln`：成功，0 警告，0 错误。
+- `dotnet test tests/Him.Tests/Him.Tests.csproj`：106 个测试全部通过。
+- 控制台测试：Modbus TCP、串口 RTU/ASCII、S7-1500 保持通过。
+
 ### 下一步
 
-- 实现 `ProjectJsonConfig` 到运行时配置/点位描述符的投影层。
-- 连接管理器统一持有连接生命周期和物理资源占用。
-- 设备采集调度、点位缓存和报警评估层。
+- 在 Modbus/S7 连接运行时设备入口接入离线门控、重试与探测恢复。
+- 实现 `ProjectJsonConfig` 到运行时配置/点位描述符的投影与统一引导层。
+- 将 Storage 的 `BatchCommitted` 自动转发到 `AlarmEngine`。
+- 连接管理器、设备采集配置重载与 UI 持久化。

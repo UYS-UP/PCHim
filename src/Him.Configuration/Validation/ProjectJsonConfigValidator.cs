@@ -302,7 +302,35 @@ namespace Him.Configuration.Validation
                     errors.Add(new ConfigValidationError(devicePath, "S7 连接下只能使用 S7 设备配置。"));
                 }
 
+                ValidateDeviceHealth(device.Health, devicePath + ".health", errors);
                 ValidatePoints(device, devicePath, kind, errors);
+            }
+        }
+
+        private static void ValidateDeviceHealth(
+            DeviceHealthJsonConfig? health,
+            string path,
+            List<ConfigValidationError> errors)
+        {
+            if (health == null)
+            {
+                errors.Add(new ConfigValidationError(path, "Health 不能为空。"));
+                return;
+            }
+
+            if (health.RetryCount < 0)
+            {
+                errors.Add(new ConfigValidationError(path + ".retryCount", "RetryCount 不能小于 0。"));
+            }
+
+            if (health.OfflineThreshold < 1)
+            {
+                errors.Add(new ConfigValidationError(path + ".offlineThreshold", "OfflineThreshold 必须大于 0。"));
+            }
+
+            if (health.OfflineProbeIntervalMs <= 0)
+            {
+                errors.Add(new ConfigValidationError(path + ".offlineProbeIntervalMs", "OfflineProbeIntervalMs 必须大于 0。"));
             }
         }
 
