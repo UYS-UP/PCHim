@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.Linq;
 using System.Threading.Tasks;
@@ -227,17 +228,76 @@ namespace Him.Application.Monitoring
             SyncPendingAlarm(item);
         }
 
-        internal void CloseOpenAlarms(string reason)
+        internal System.Collections.Generic.IReadOnlyList<AlarmHistoryItem> CloseOpenAlarms(string reason)
         {
+            var closed = new System.Collections.Generic.List<AlarmHistoryItem>();
             foreach (var item in AlarmHistory)
             {
                 if (!item.IsClosed)
                 {
                     item.MarkClosed(reason);
+                    closed.Add(item);
                 }
             }
 
             PendingAlarmHistory.Clear();
+            NotifyPendingAlarmState();
+            return closed;
+        }
+
+        internal void MergePersistedHistory(IEnumerable<AlarmHistoryItem> items)
+        {
+            var changed = false;
+            foreach (var item in items)
+            {
+                var exists = false;
+                foreach (var existing in AlarmHistory)
+                {
+                    if (string.Equals(existing.IncidentId, item.IncidentId, StringComparison.Ordinal))
+                    {
+                        exists = true;
+                        break;
+                    }
+                }
+
+                if (exists)
+                {
+                    continue;
+                }
+
+                AlarmHistory.Add(item);
+                changed = true;
+            }
+
+            if (!changed)
+            {
+                return;
+            }
+
+            var sorted = AlarmHistory
+                .OrderByDescending(item => item.ActivatedAtUtc != default ? item.ActivatedAtUtc : item.LastChangedAtUtc)
+                .ThenByDescending(item => item.LastChangedAtUtc)
+                .ToList();
+            AlarmHistory.Clear();
+            foreach (var item in sorted)
+            {
+                AlarmHistory.Add(item);
+                if (item.RequiresAcknowledgment && !PendingAlarmHistory.Contains(item))
+                {
+                    PendingAlarmHistory.Add(item);
+                }
+            }
+
+            var pendingSorted = PendingAlarmHistory
+                .OrderByDescending(item => item.ActivatedAtUtc != default ? item.ActivatedAtUtc : item.LastChangedAtUtc)
+                .ThenByDescending(item => item.LastChangedAtUtc)
+                .ToList();
+            PendingAlarmHistory.Clear();
+            foreach (var item in pendingSorted)
+            {
+                PendingAlarmHistory.Add(item);
+            }
+
             NotifyPendingAlarmState();
         }
 
@@ -278,9 +338,9 @@ namespace Him.Application.Monitoring
         }
 
         [RelayCommand]
-        private void OpenAlarmHistory()
+        private Task OpenAlarmHistoryAsync()
         {
-            _owner.OpenAlarmHistory(this);
+            return _owner.OpenAlarmHistoryAsync(this);
         }
 
         private void NotifyPendingAlarmState()

@@ -6,10 +6,13 @@ using System.Threading.Tasks;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Him.Alarms;
+using Him.Application.Auditing;
 using Him.Application.Identity;
 using Him.Application.Permissions;
 using Him.Connections;
 using Him.Core.Points;
+using Him.Persistence.Entities;
+using Him.Persistence.Repositories;
 using Him.Storage;
 
 namespace Him.Application.Monitoring
@@ -25,7 +28,9 @@ namespace Him.Application.Monitoring
         private readonly IPermissionService? _permissionService;
         private readonly Dictionary<PointKey, PointMonitorViewModel> _pointsByKey =
             new Dictionary<PointKey, PointMonitorViewModel>();
-        private IReadOnlyDictionary<PointKey, PointAlarmSnapshot>? _lastAlarmSnapshot;
+        private readonly IAlarmHistoryRepository? _alarmHistoryRepository;
+        private readonly IAlarmHistoryPersistenceService? _alarmHistoryPersistence;
+        private readonly IOperationLogService? _operationLogService;
         private MonitoringConnectionSession? _session;
 
         public ConnectionMonitorTabViewModel(
@@ -33,13 +38,19 @@ namespace Him.Application.Monitoring
             TimeProvider? timeProvider = null,
             SynchronizationContext? uiContext = null,
             IAlarmHistoryDialogService? alarmHistoryDialogService = null,
-            IPermissionService? permissionService = null)
+            IPermissionService? permissionService = null,
+            IAlarmHistoryRepository? alarmHistoryRepository = null,
+            IAlarmHistoryPersistenceService? alarmHistoryPersistence = null,
+            IOperationLogService? operationLogService = null)
         {
             _definition = definition ?? throw new ArgumentNullException(nameof(definition));
             _timeProvider = timeProvider ?? TimeProvider.System;
             _uiContext = uiContext ?? SynchronizationContext.Current;
             _alarmHistoryDialogService = alarmHistoryDialogService;
             _permissionService = permissionService;
+            _alarmHistoryRepository = alarmHistoryRepository;
+            _alarmHistoryPersistence = alarmHistoryPersistence;
+            _operationLogService = operationLogService;
 
             var colorIndex = 0;
             foreach (var deviceDefinition in definition.Devices)
@@ -204,12 +215,14 @@ namespace Him.Application.Monitoring
                 const string permissionMessage = "权限不足：没有设备写入权限（devices.write）。";
                 ErrorMessage = permissionMessage;
                 AddLocalLog("WARN", $"{point.DeviceId}/{point.PointId} 写入被拒绝：缺少 devices.write 权限。");
+                LogAudit("Device", "WritePoint", PointTarget(point), false, "缺少 devices.write 权限。");
                 return;
             }
 
             if (!point.CanWrite)
             {
                 ErrorMessage = "该点位为只读或不支持写入。";
+                LogAudit("Device", "WritePoint", PointTarget(point), false, "点位为只读或不支持写入。");
                 return;
             }
 
@@ -222,6 +235,7 @@ namespace Him.Application.Monitoring
                     const string message = "请先连接后再写入点位。";
                     ErrorMessage = message;
                     AddLocalLog("WARN", $"{point.DeviceId}/{point.PointId} 写入失败：{message}");
+                    LogAudit("Device", "WritePoint", PointTarget(point), false, message);
                     return;
                 }
 
@@ -229,6 +243,7 @@ namespace Him.Application.Monitoring
                 if (!result.IsSuccess)
                 {
                     ErrorMessage = $"写入 {point.PointId} 失败：{result.ErrorMessage}";
+                    LogAudit("Device", "WritePoint", PointTarget(point), false, result.ErrorMessage);
                     return;
                 }
 
@@ -237,12 +252,19 @@ namespace Him.Application.Monitoring
                 StatusMessage = sample.Quality == PointQuality.Good
                     ? $"写入 {point.PointId} 成功，回读值：{PointValueFormatter.FormatValue(sample.Value)}"
                     : $"写入 {point.PointId} 成功，但回读失败：{sample.ErrorMessage}";
+                LogAudit(
+                    "Device",
+                    "WritePoint",
+                    PointTarget(point),
+                    true,
+                    $"写入值={point.WriteValueText}，回读质量={PointValueFormatter.FormatQuality(sample.Quality)}");
                 point.WriteValueText = string.Empty;
             }
             catch (Exception ex)
             {
                 ErrorMessage = $"写入 {point.PointId} 失败：{ex.Message}";
                 AddLocalLog("ERROR", $"{point.DeviceId}/{point.PointId} 写入异常：{ex.Message}");
+                LogAudit("Device", "WritePoint", PointTarget(point), false, ex.Message);
             }
             finally
             {
@@ -263,6 +285,7 @@ namespace Him.Application.Monitoring
             {
                 ErrorMessage = "权限不足：没有报警确认权限（alarms.ack）。";
                 AddLocalLog("WARN", $"确认报警 {item.DeviceId}/{item.PointId} 被拒绝：缺少 alarms.ack 权限。");
+                LogAudit("Alarm", "AcknowledgeAlarm", AlarmTarget(item), false, "缺少 alarms.ack 权限。");
                 return false;
             }
 
@@ -272,36 +295,80 @@ namespace Him.Application.Monitoring
                 return false;
             }
 
+            var operatorUser = _permissionService?.CurrentUser;
             var session = _session;
-            if (session == null || !session.IsConnected)
+            if (item.IsLive && session != null && session.IsConnected)
             {
-                ErrorMessage = "请先连接后再确认报警。";
-                AddLocalLog("WARN", $"确认报警 {item.DeviceId}/{item.PointId} 失败：连接未建立。");
+                try
+                {
+                    item.SetAcknowledgedBy(operatorUser?.Id, operatorUser?.Username);
+                    var success = await session.AcknowledgeAlarmAsync(item.PointKey);
+                    if (!success)
+                    {
+                        item.SetAcknowledgedBy(null, null);
+                        ErrorMessage = $"确认报警 {item.DeviceId}/{item.PointId} 失败。";
+                        LogAudit("Alarm", "AcknowledgeAlarm", AlarmTarget(item), false, "实时报警确认失败。");
+                        return false;
+                    }
+
+                    StatusMessage = $"已确认报警：{item.DeviceId}/{item.PointId}";
+                    RefreshAlarms();
+                    EnqueueHistoryItem(item);
+                    LogAudit("Alarm", "AcknowledgeAlarm", AlarmTarget(item), true, item.Summary);
+                    return true;
+                }
+                catch (Exception ex)
+                {
+                    item.SetAcknowledgedBy(null, null);
+                    ErrorMessage = $"确认报警 {item.DeviceId}/{item.PointId} 异常：{ex.Message}";
+                    AddLocalLog("ERROR", $"确认报警异常：{ex.Message}");
+                    LogAudit("Alarm", "AcknowledgeAlarm", AlarmTarget(item), false, ex.Message);
+                    return false;
+                }
+            }
+
+            if (_alarmHistoryRepository == null)
+            {
+                ErrorMessage = "报警历史存储不可用，无法确认历史报警。";
+                AddLocalLog("ERROR", "确认历史报警失败：未配置报警历史仓储。");
+                LogAudit("Alarm", "AcknowledgeAlarm", AlarmTarget(item), false, "报警历史仓储不可用。");
                 return false;
             }
 
             try
             {
-                var success = await session.AcknowledgeAlarmAsync(item.PointKey);
-                if (!success)
+                var now = _timeProvider.GetUtcNow();
+                var record = item.ToRecord();
+                record.Status = (int)PointAlarmStatus.Normal;
+                record.IsClosed = true;
+                record.CloseReason = "历史记录已确认";
+                record.AcknowledgedAtUtc = now.UtcDateTime;
+                record.ClearedAtUtc = now.UtcDateTime;
+                record.LastChangedAtUtc = now.UtcDateTime;
+                record.AcknowledgedByUserId = operatorUser?.Id;
+                record.AcknowledgedByUsername = operatorUser?.Username ?? string.Empty;
+                await _alarmHistoryRepository.UpsertAsync(record);
+                item.MarkAcknowledgedFromHistory(now, "历史记录已确认", operatorUser?.Id, operatorUser?.Username);
+                if (_pointsByKey.TryGetValue(item.PointKey, out var point))
                 {
-                    ErrorMessage = $"确认报警 {item.DeviceId}/{item.PointId} 失败。";
-                    return false;
+                    point.SyncPendingAlarm(item);
                 }
 
-                StatusMessage = $"已确认报警：{item.DeviceId}/{item.PointId}";
                 RefreshAlarms();
+                StatusMessage = $"已确认历史报警：{item.DeviceId}/{item.PointId}";
+                LogAudit("Alarm", "AcknowledgeAlarm", AlarmTarget(item), true, $"{item.Summary}（历史记录）");
                 return true;
             }
             catch (Exception ex)
             {
-                ErrorMessage = $"确认报警 {item.DeviceId}/{item.PointId} 异常：{ex.Message}";
-                AddLocalLog("ERROR", $"确认报警异常：{ex.Message}");
+                ErrorMessage = $"确认报警 {item.DeviceId}/{item.PointId} 失败：{ex.Message}";
+                AddLocalLog("ERROR", $"确认历史报警异常：{ex.Message}");
+                LogAudit("Alarm", "AcknowledgeAlarm", AlarmTarget(item), false, ex.Message);
                 return false;
             }
         }
 
-        public void OpenAlarmHistory(PointMonitorViewModel point)
+        public async Task OpenAlarmHistoryAsync(PointMonitorViewModel point)
         {
             if (point == null)
             {
@@ -315,7 +382,66 @@ namespace Him.Application.Monitoring
                 return;
             }
 
+            await LoadPointHistoryAsync(point);
             _alarmHistoryDialogService.Show(new AlarmHistoryViewModel(this, point));
+        }
+
+        public async Task LoadPersistedAlarmsAsync()
+        {
+            if (_alarmHistoryRepository == null)
+            {
+                return;
+            }
+
+            try
+            {
+                var records = await _alarmHistoryRepository.GetPendingByConnectionAsync(ConnectionId);
+                foreach (var record in records)
+                {
+                    var key = new PointKey(record.ConnectionId, record.DeviceId, record.PointId);
+                    if (_pointsByKey.TryGetValue(key, out var point))
+                    {
+                        point.MergePersistedHistory(new[] { new AlarmHistoryItem(record) });
+                    }
+                }
+
+                RefreshAlarms();
+            }
+            catch (Exception ex)
+            {
+                ErrorMessage = $"加载历史待确认报警失败：{ex.Message}";
+                AddLocalLog("ERROR", $"加载历史待确认报警失败：{ex.Message}");
+            }
+        }
+
+        public async Task LoadPointHistoryAsync(PointMonitorViewModel point)
+        {
+            if (_alarmHistoryRepository == null || point == null)
+            {
+                return;
+            }
+
+            try
+            {
+                var records = await _alarmHistoryRepository.GetByPointAsync(
+                    ConnectionId,
+                    point.DeviceId,
+                    point.PointId,
+                    200);
+                var items = new List<AlarmHistoryItem>(records.Count);
+                foreach (var record in records)
+                {
+                    items.Add(new AlarmHistoryItem(record));
+                }
+
+                point.MergePersistedHistory(items);
+                RefreshAlarms();
+            }
+            catch (Exception ex)
+            {
+                ErrorMessage = $"加载报警历史失败：{ex.Message}";
+                AddLocalLog("ERROR", $"加载报警历史失败：{ex.Message}");
+            }
         }
 
         public void Refresh()
@@ -450,12 +576,6 @@ namespace Him.Application.Monitoring
         private void RefreshAlarms()
         {
             var snapshot = _session?.GetAlarmSnapshot();
-            if (ReferenceEquals(snapshot, _lastAlarmSnapshot))
-            {
-                return;
-            }
-
-            _lastAlarmSnapshot = snapshot;
             foreach (var device in Devices)
             {
                 var low = 0;
@@ -464,28 +584,40 @@ namespace Him.Application.Monitoring
                 var critical = 0;
                 foreach (var point in device.Points)
                 {
+                    AlarmLevel? level = null;
+                    PointAlarmStatus? status = null;
                     if (snapshot != null && snapshot.TryGetValue(point.Key, out var alarm))
                     {
-                        point.SetAlarm(alarm.Level, alarm.Status);
-                        switch (alarm.Level)
-                        {
-                            case AlarmLevel.Critical:
-                                critical++;
-                                break;
-                            case AlarmLevel.High:
-                                high++;
-                                break;
-                            case AlarmLevel.Medium:
-                                medium++;
-                                break;
-                            default:
-                                low++;
-                                break;
-                        }
+                        level = alarm.Level;
+                        status = alarm.Status;
                     }
-                    else
+                    else if (point.PendingAlarmHistory.Count > 0)
                     {
-                        point.SetAlarm(null);
+                        var pending = point.PendingAlarmHistory[0];
+                        level = pending.Level;
+                        status = pending.Status;
+                    }
+
+                    point.SetAlarm(level, status);
+                    if (!level.HasValue)
+                    {
+                        continue;
+                    }
+
+                    switch (level.Value)
+                    {
+                        case AlarmLevel.Critical:
+                            critical++;
+                            break;
+                        case AlarmLevel.High:
+                            high++;
+                            break;
+                        case AlarmLevel.Medium:
+                            medium++;
+                            break;
+                        default:
+                            low++;
+                            break;
                     }
                 }
 
@@ -525,12 +657,19 @@ namespace Him.Application.Monitoring
                 case AlarmEventType.Raised:
                 case AlarmEventType.Escalated:
                 {
-                    point.CloseOpenAlarms("已被新报警替代");
-                    point.AddAlarmHistory(new AlarmHistoryItem(
+                    var closed = point.CloseOpenAlarms("已被新报警替代");
+                    foreach (var oldItem in closed)
+                    {
+                        EnqueueHistoryItem(oldItem);
+                    }
+
+                    var newItem = new AlarmHistoryItem(
                         alarmEvent.Snapshot,
                         alarmEvent.TimestampUtc,
                         alarmEvent.EventType,
-                        point.Name));
+                        point.Name);
+                    point.AddAlarmHistory(newItem);
+                    EnqueueHistoryItem(newItem);
                     break;
                 }
                 case AlarmEventType.Acknowledged:
@@ -541,6 +680,11 @@ namespace Him.Application.Monitoring
                     if (item != null)
                     {
                         point.ApplyAlarmEvent(item, alarmEvent.Snapshot, alarmEvent.TimestampUtc, alarmEvent.EventType);
+                        EnqueueHistoryItem(item);
+                        if (alarmEvent.EventType == AlarmEventType.Cleared)
+                        {
+                            LogAudit("Alarm", "AlarmCleared", AlarmTarget(item), true, item.Summary);
+                        }
                     }
 
                     break;
@@ -564,6 +708,32 @@ namespace Him.Application.Monitoring
         {
             var entry = new MonitoringLogEntry(_timeProvider.GetUtcNow(), level, "监控", message);
             AddLog(RuntimeLogs, entry.Format());
+        }
+
+        private void EnqueueHistoryItem(AlarmHistoryItem item)
+        {
+            _alarmHistoryPersistence?.Enqueue(item.ToRecord());
+        }
+
+        private string PointTarget(PointMonitorViewModel point)
+        {
+            return $"{ConnectionId}/{point.DeviceId}/{point.PointId}";
+        }
+
+        private static string AlarmTarget(AlarmHistoryItem item)
+        {
+            return $"{item.DeviceId}/{item.PointId}";
+        }
+
+        private void LogAudit(string category, string action, string target, bool success, string? detail = null)
+        {
+            if (_operationLogService == null)
+            {
+                return;
+            }
+
+            var actor = _permissionService?.CurrentUser;
+            _operationLogService.Log(actor?.Id, actor?.Username ?? string.Empty, category, action, target, success, detail);
         }
 
         internal static void AddLog(ObservableCollection<string> logs, string line)

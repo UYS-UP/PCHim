@@ -1,0 +1,4 @@
+{
+  "retentionDays": 180,
+  "cleanupIntervalHours": 24
+}

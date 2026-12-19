@@ -15,7 +15,17 @@ namespace Him.Persistence.Repositories
 
         Task<long> AddAsync(UserEntity user, CancellationToken cancellationToken = default);
 
+        Task<long> AddWithPermissionsAsync(
+            UserEntity user,
+            IReadOnlyCollection<int> permissionIds,
+            CancellationToken cancellationToken = default);
+
         Task UpdateAsync(UserEntity user, CancellationToken cancellationToken = default);
+
+        Task UpdateWithPermissionsAsync(
+            UserEntity user,
+            IReadOnlyCollection<int> permissionIds,
+            CancellationToken cancellationToken = default);
 
         Task DeleteAsync(long id, CancellationToken cancellationToken = default);
 

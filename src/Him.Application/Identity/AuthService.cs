@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
+using Him.Application.Auditing;
 using Him.Application.Security;
 using Him.Persistence.Entities;
 using Him.Persistence.Repositories;
@@ -15,19 +16,22 @@ namespace Him.Application.Identity
         private readonly IPasswordHasher _passwordHasher;
         private readonly UserSession _session;
         private readonly TimeProvider _timeProvider;
+        private readonly IOperationLogService? _operationLog;
 
         public AuthService(
             IUserRepository userRepository,
             IPermissionRepository permissionRepository,
             IPasswordHasher passwordHasher,
             UserSession session,
-            TimeProvider? timeProvider = null)
+            TimeProvider? timeProvider = null,
+            IOperationLogService? operationLog = null)
         {
             _userRepository = userRepository;
             _permissionRepository = permissionRepository;
             _passwordHasher = passwordHasher;
             _session = session;
             _timeProvider = timeProvider ?? TimeProvider.System;
+            _operationLog = operationLog;
         }
 
         public async Task<AuthResult> LoginAsync(
@@ -38,12 +42,14 @@ namespace Him.Application.Identity
             var name = username?.Trim();
             if (string.IsNullOrEmpty(name) || string.IsNullOrEmpty(password))
             {
+                _operationLog?.Log(null, name ?? string.Empty, "Auth", "Login", name ?? string.Empty, false, "用户名或密码为空。");
                 return AuthResult.Failure("请输入用户名和密码。");
             }
 
             var user = await _userRepository.GetByUsernameAsync(name, cancellationToken).ConfigureAwait(false);
             if (user == null || !_passwordHasher.VerifyPassword(password, user.PasswordHash))
             {
+                _operationLog?.Log(user?.Id, name, "Auth", "Login", name, false, "用户名或密码错误。");
                 return AuthResult.Failure("用户名或密码错误。");
             }
 
@@ -55,6 +61,7 @@ namespace Him.Application.Identity
 
             var permissionCodes = await GetPermissionCodesAsync(user.Id, cancellationToken).ConfigureAwait(false);
             _session.SetSession(user, permissionCodes);
+            _operationLog?.Log(user.Id, user.Username, "Auth", "Login", user.Username, true);
             return AuthResult.Success(user);
         }
 
@@ -75,6 +82,7 @@ namespace Him.Application.Identity
             }
 
             _session.Clear();
+            _operationLog?.Log(current.Id, current.Username, "Auth", "Logout", current.Username, true);
         }
 
         internal async Task<IReadOnlyCollection<string>> GetPermissionCodesAsync(

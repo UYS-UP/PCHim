@@ -10,8 +10,9 @@
 - `src/Him.Acquisition`：`netstandard2.1`，采集计划/分组、Modbus/S7 采集源与串行调度器。
 - `src/Him.Storage`：`netstandard2.1`，双缓冲点位最新值存储（单消费者串行处理批量更新）。
 - `src/Him.Alarms`：`netstandard2.1`，基于 TimeProvider 的点位报警引擎（最高等级、触发延时、回差、锁存/确认）。
-- `src/Him.Persistence`：`netstandard2.1`，数据库实体（UserEntity / PermissionEntity / UserPermissionEntity）、仓储接口与内存模拟实现。
-- `src/Him.Application`：`netstandard2.1`，登录认证、PBKDF2 密码哈希、权限判断、用户增删查改服务、系统配置编辑 ViewModel，以及设备监控运行会话/点位趋势/报警统计 ViewModel。
+- `src/Him.Persistence`：`netstandard2.1`，SQLite + Dapper 持久化层（迁移脚本、连接工厂、用户/权限/报警历史/操作审计仓储），保留内存实现供单元测试使用。
+- `src/Him.Application`：`netstandard2.1`，登录认证、PBKDF2 密码哈希、权限判断、用户增删查改服务、系统配置编辑 ViewModel、设备监控运行会话/点位趋势/报警统计 ViewModel，以及操作审计、报警历史持久化队列与过期数据清理服务。
+- `DBSQL/`：SQLite 数据库目录（默认 `DBSQL/him.db` 运行时自动创建）与配置 `DBSQL/database.json`（报警历史/操作日志保留天数与清理周期）。
 - `src/Him.Desktop`：`net10.0-windows` WPF + Prism + CommunityToolkit.Mvvm + ScottPlot.WPF 桌面前端，工业灰白风，当前包含登录、权限控制、系统配置与设备监控页面。
 - `src/Him.Modbus`：`netstandard2.1`，Modbus 配置、结果结构、设备运行时、串口传输、Modbus 帧编解码和连接运行时。
 - `src/Him.S7`：`netstandard2.1`，S7 配置、地址、结果、设备运行时、TPKT/COTP/S7comm 协议栈和 S7-1500 连接运行时。
@@ -43,6 +44,7 @@ dotnet run --project tests/Him.ConsoleTests/Him.ConsoleTests.csproj
 - WPF 系统配置：侧边栏“系统配置”按 `config.manage` 权限控制；左侧树严格按 `Project -> Connection -> Device -> Point` 层级展示并支持搜索过滤，右侧按协议类型（Modbus TCP/RTU/ASCII、S7）编辑完整 JSON 字段；支持新建/删除连接与默认设备、添加设备/点位、阈值编辑；加载通过文件对话框选择 JSON 并解析校验（失败不覆盖当前树并显示路径化错误），保存通过文件对话框选择位置、先校验后写出 UTF-8 JSON，并显示当前文件与未保存状态。
 - WPF 设备监控：侧边栏“设备监控”按 `devices.view` 权限控制；未导入 JSON 或配置中无连接时显示空状态提示和“导入 JSON 配置”按钮；有配置时每个连接生成一个标签页，点击“连接/断开”创建或停止该连接的运行时、采集调度、点位存储与报警引擎。设备卡片显示四档报警数量徽标（严重/高/中/低）；点位行显示报警等级与待确认/已确认状态，点击点位展开写入输入框、写入按钮、单读按钮、待确认报警下拉和“报警历史”按钮；右侧使用 ScottPlot.WPF 绘制选中点位曲线与总览曲线；底部展示该连接的 Hex 报文日志与运行日志（最新在上，限制 300 条）。
 - 点位写入与报警确认：写入支持 Modbus Coil/保持寄存器与 S7 DB/M/Q 的 Bool/数值/String/Bytes，写后回读并自动单读刷新趋势；报警确认通过报警历史窗口或待确认下拉操作，支持确认选中/确认全部待确认；写入受 `devices.write` 权限控制，报警确认受 `alarms.ack` 权限控制，无权限时按钮禁用并在命令入口再次校验。
+- SQLite 持久化：使用 `Microsoft.Data.Sqlite` + `Dapper`，启动时自动迁移建表、初始化权限字典和默认管理员 `admin / 123456`、将残留在线用户重置为离线。持久化用户与权限、报警事件历史、操作审计日志（登录/退出、用户管理、配置加载/保存、点位写入、报警确认/清除）；报警历史与操作日志通过单消费者异步队列落库。重启后未关闭报警保留为待确认并可在报警历史窗口确认；`DBSQL/database.json` 可配置保留天数与定期清理周期（仅清理已关闭报警和过期操作日志）；原始 Hex 报文和运行日志仍不写入 SQLite。
 - 日志通过 `ILogger` 注入，测试使用 NLog。
 
 ## 测试约定

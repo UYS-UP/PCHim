@@ -35,9 +35,29 @@ namespace Him.Persistence.InMemory
             return Task.FromResult(_store.AddUser(user));
         }
 
+        public Task<long> AddWithPermissionsAsync(
+            UserEntity user,
+            IReadOnlyCollection<int> permissionIds,
+            CancellationToken cancellationToken = default)
+        {
+            var id = _store.AddUser(user);
+            _store.SetPermissionIds(id, permissionIds);
+            return Task.FromResult(id);
+        }
+
         public Task UpdateAsync(UserEntity user, CancellationToken cancellationToken = default)
         {
             _store.UpdateUser(user);
+            return Task.CompletedTask;
+        }
+
+        public Task UpdateWithPermissionsAsync(
+            UserEntity user,
+            IReadOnlyCollection<int> permissionIds,
+            CancellationToken cancellationToken = default)
+        {
+            _store.UpdateUser(user);
+            _store.SetPermissionIds(user.Id, permissionIds);
             return Task.CompletedTask;
         }
 

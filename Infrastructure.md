@@ -374,15 +374,62 @@ Him.S7
 - `AlarmHistoryViewModel` 暴露 `CanAcknowledge/CanAcknowledgeSelected/CanAcknowledgeAll/PermissionHint`，窗口按钮绑定这些属性；即使通过命令或直接调用方法，`ConnectionMonitorTabViewModel.WritePointAsync/AcknowledgeAlarmAsync` 也会重新校验权限并记录拒绝日志。
 - 报警历史查看不要求 `alarms.ack`，只限制确认操作。
 
-## 15. 当前限制
+## 15. SQLite + Dapper 持久化
+
+### 数据库与配置
+
+- 存储位置固定在解决方案根目录 `DBSQL/him.db`（由 `DatabaseSettingsLoader` 从 `AppContext.BaseDirectory` 向上查找 `Him.sln` 定位；运行时自动创建目录与文件），不使用环境变量。
+- `DBSQL/database.json` 配置 `retentionDays`（默认 180，0 表示不清理）与 `cleanupIntervalHours`（默认 24）；加载后创建 `DatabaseOptions` 并校验。
+- `SqliteConnectionFactory`：每次操作创建独立连接；启用 `Foreign Keys=True`、`Default Timeout=5`，打开后执行 `PRAGMA busy_timeout=5000`；`DatabaseInitializer` 设置 `journal_mode=WAL`、`synchronous=NORMAL`。
+- 时间统一以 ISO-8601 UTC 文本存储，通过 `SqliteDateText.Format/Parse` 显式转换；枚举存整数、布尔存 0/1；列名 snake_case 通过 Dapper `MatchNamesWithUnderscores` 映射。
+- 迁移脚本作为 `Him.Persistence` 内嵌资源（`Sqlite/Migrations/*.sql`）；`schema_migrations` 记录版本/描述/应用时间；每个迁移在单独事务内执行；初始脚本创建所有表、索引并写入 7 项默认权限。
+
+### 表结构要点
+
+- `users`：主键自增、`username` 唯一忽略大小写、PBKDF2 哈希、在线状态、最近登录时间、创建/更新时间。
+- `permissions`、`user_permissions`：权限字典（固定种子 id 1-7）与用户权限多对多；`ON DELETE CASCADE`。
+- `alarm_history`：`incident_id` 主键，保存连接/设备/点位/点位名称、等级、阈值类型、触发值/阈值、状态、锁存标记、`is_closed`/关闭原因、开始/最近变化/确认/恢复/清除时间、确认用户 ID/用户名；索引覆盖 `(connection_id, device_id, point_id, started_at_utc DESC)`、`started_at_utc DESC` 与 `status`。
+- `operation_logs`：审计 ID、时间、用户 ID/用户名、分类（Auth/User/Config/Device/Alarm）、动作、目标、成功标记与详情；索引覆盖时间与分类+时间。
+
+### 仓储、种子与事务
+
+- `SqliteUserRepository` / `SqlitePermissionRepository` 替代生产环境内存仓储；`InMemory` 保留给单元测试。
+- `IUserRepository` 新增 `AddWithPermissionsAsync` / `UpdateWithPermissionsAsync`，`SqliteUserRepository` 在单个事务内写入用户并替换权限关联，`UserManagementService` 创建/更新用户改用该事务方法；`SqliteUserRepository` 捕获唯一/外键约束并转换为业务异常。
+- `SqliteIdentitySeed` 检查 `admin` 不存在时创建默认管理员并授予全部权限，重复调用幂等。
+- `DatabaseInitializer.InitializeAsync` 结束时执行 `UPDATE users SET status=0 WHERE status<>0`，避免上次异常退出残留在线状态。
+- `App.CreateShell` 在解析 Shell 前同步完成迁移、权限/管理员种子初始化并启动清理服务；失败时 MessageBox 提示并终止启动。
+
+### 报警历史持久化流程
+
+- `AlarmHistoryRecord` 为数据库实体；`AlarmHistoryItem.ToRecord/FromRecord` 在 Application.Monitoring 中映射实时记录与持久化记录。
+- `AlarmHistoryPersistenceService` 使用单消费者无界 `Channel<AlarmHistoryMessage>` 异步执行 `IAlarmHistoryRepository.UpsertAsync`，保证同一 `incident_id` 的先插后更顺序；提供 `FlushAsync`，异常仅记录日志不阻塞报警处理。
+- 标签页事件处理：
+  - Raised/Escalated：关闭旧记录并逐条写入更新，插入新记录并落库；
+  - Acknowledged/Returned/Cleared：更新内存记录并落库；Clear 额外记录 `Alarm/AlarmCleared` 审计；确认人由 `IPermissionService.CurrentUser` 记录到 `AcknowledgedByUserId/AcknowledgedByUsername`。
+- 启动/加载标签页：`LoadPersistedAlarmsAsync` 查询该连接 `is_closed=0 AND status IN (0,2)` 的报警记录，转换为 `AlarmHistoryItem(IsLive=false)` 合并到点位历史与待确认列表；`RefreshAlarms` 在没有实时快照时使用待确认历史显示点位徽标与设备报警数量，因此重启后待确认报警仍能显示。
+- 确认报警：
+  - 实时记录且连接在线 → 调用 `AlarmEngine.AcknowledgeAsync`，由事件更新记录并落库；
+  - 历史/离线记录 → 直接通过仓储更新记录为已关闭（`Status=Normal`、`CloseReason='历史记录已确认'`、确认时间与确认用户），并更新内存项；无需重连即可确认历史待确认报警。
+- 打开报警历史窗口前 `LoadPointHistoryAsync` 按点位读取最近 200 条持久化历史并与内存记录按 `incident_id` 去重合并、按触发/变化时间倒序展示。
+- 保留策略：`DeleteClosedBeforeAsync` 只删除 `is_closed=1` 且 `last_changed_at_utc < cutoff` 的记录；待确认记录不受清理影响。
+
+### 操作审计与清理
+
+- `IOperationLogService` / `OperationLogService`：单消费者队列写入 `operation_logs`；`Log(userId, username, category, action, target, success, detail)` 由业务模块调用，`FlushAsync`/`DisposeAsync` 保证退出前排空。
+- 审计接入：`AuthService`（登录空凭证/密码错误/成功、退出）、`UserManagementService`（增/改/删成功与权限不足失败）、`ConfigurationViewModel`（加载/保存成功与保存校验失败）、`ConnectionMonitorTabViewModel`（点位写入成功/失败、报警确认成功/失败、报警清除）。
+- `PersistenceCleanupService`：启动时立即执行一次清理，之后按 `cleanupIntervalHours` 循环；计算 `cutoff = UtcNow - retentionDays`，调用报警历史与操作日志仓储按天删除并记录删除数量日志。
+- 退出顺序（`App.OnExit`）：停止监控会话 → 停止清理定时器 → 退出登录（记录审计）→ 排空/释放报警历史写入服务 → 排空/释放操作日志服务。
+
+## 16. 当前限制
 
 - 单在途请求，未实现多请求流水线。
 - 监控模块内部已有 `ProjectJsonConfig -> MonitoringConnectionDefinition/MonitoringRuntime` 投影与会话引导，但尚未抽出全局统一连接管理器；配置编辑器仍为文件级加载/保存，运行中的监控会话在重新进入页面时按工作区配置重建，未提供热重载或运行中增量应用。
 - 设备离线门控/重试熔断尚未接入 Modbus/S7 连接运行时的每次操作入口；`DeviceHealthJsonConfig` 字段与校验已准备。
-- Storage 与 AlarmEngine 当前由监控会话内部事件串联，尚未抽出全局引导层；报警历史仅驻留当前监控标签页内存，断开/重载配置/退出后不持久化，也未提供历史导出。
-- WPF 用户/权限数据当前为内存模拟仓储，尚未接入 SQLite/MySQL；应用异常退出时在线状态不会自动清理，后续可加会话超时/启动重置。
-- 监控页支持连接/断开、自动采集、单读、点位写入、报警确认、实时曲线、报警数量、待确认下拉、报警历史窗口与 Hex/运行日志；尚未提供独立报警确认页面、报警声音提示、历史存储/导出与批量点位写入。配置编辑器仍为文件级加载/保存。
+- Storage 与 AlarmEngine 当前由监控会话内部事件串联，尚未抽出全局引导层；报警历史已持久化到 SQLite，但尚未提供历史数据导出、分页 UI 或独立全局报警查询页面。
+- 用户/权限、报警历史和操作日志已使用 SQLite 持久化；配置 JSON 快照、原始 Hex 报文和运行日志不写入 SQLite；应用异常退出时在线状态在下次启动由初始化器统一重置，未实现严格会话超时。
+- 监控页支持连接/断开、自动采集、单读、点位写入、报警确认、实时曲线、报警数量、待确认下拉、报警历史窗口与 Hex/运行日志；尚未提供独立报警确认页面、报警声音提示、历史导出与批量点位写入。配置编辑器仍为文件级加载/保存。
 - 监控趋势每点位仅保留最近 600 个数值点，报警与运行日志为内存有限缓冲；报警确认权限与写入权限仅在当前会话权限快照内生效，管理员修改当前登录用户权限后需重新登录刷新。
+- SQLite 数据库为单文件本地库，未提供 SQLCipher 加密或数据库自动备份/迁移回滚机制；升级前备份需人工完成。
 - 未实现句柄/租约。
 - 串口 RTS 目前通过 `SerialPortConfig.RtsEnable` 在打开时设置，未提供运行时动态切换接口。
 - S7 当前仅面向模拟 S7-1500（Rack 0、Slot 1），未做多型号兼容和路由扩展。

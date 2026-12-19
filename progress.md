@@ -15,6 +15,7 @@
 - 阶段 11：WPF 系统配置编辑器（基于 JSON 层级的增删查改与文件加载/保存，已完成）
 - 阶段 12：WPF 设备监控界面（连接标签、运行时接入、点位实时值/曲线、报警等级统计、Hex/运行日志，已完成）
 - 阶段 13：监控点位写入、报警确认与报警历史窗口（含 `devices.write` / `alarms.ack` 权限控制，已完成）
+- 阶段 14：SQLite + Dapper 持久化（用户/权限、报警历史、操作审计日志、保留天数清理配置，已完成）
 
 ## 阶段 1：Modbus TCP 核心运行时
 
@@ -207,3 +208,39 @@
 - `dotnet test tests/Him.Tests/Him.Tests.csproj`：141 个测试全部通过。
 - `Him.Desktop.exe` 实机 UI 自动化冒烟：登录后进入设备监控页正常。
 - WPF 渲染冒烟：选中点位展开区（写入/单读/报警历史/待确认下拉）与报警历史窗口正常加载渲染。
+
+## 阶段 14：SQLite + Dapper 持久化
+
+### 已完成
+
+- 数据库基础设施：
+  - `Him.Persistence` 引入 `Microsoft.Data.Sqlite` 10.0.12 与 `Dapper` 2.1.66。
+  - 数据库固定放在解决方案根目录 `DBSQL/him.db`（运行时自动创建目录和文件），`DBSQL/database.json` 保存清理配置 `retentionDays=180`、`cleanupIntervalHours=24`，不使用环境变量。
+  - `SqliteConnectionFactory` 启用外键与 5 秒忙等待超时；`DatabaseInitializer` 使用内嵌 SQL 迁移资源（当前 `001_initial.sql`），启用 WAL/synchronous=NORMAL，记录 `schema_migrations`，启动时将残留在线用户重置为离线。
+  - 统一 UTC ISO-8601 时间文本存储（显式格式化/解析，避免时区偏移歧义）。
+- 表结构：`schema_migrations`、`users`、`permissions`（迁移内种子 7 项权限）、`user_permissions`（级联删除）、`alarm_history`、`operation_logs` 及对应查询/清理索引。
+- 仓储与身份：
+  - `SqliteUserRepository` / `SqlitePermissionRepository` 实现现有仓储接口，并新增 `AddWithPermissionsAsync` / `UpdateWithPermissionsAsync` 事务方法；`UserManagementService` 创建/更新用户与权限改为事务执行。
+  - `SqliteIdentitySeed` 首次运行自动创建 `admin / 123456`（PBKDF2 哈希）并赋予全部权限；重复执行幂等。
+  - `App.xaml.cs` 切换为 SQLite 仓储；启动前同步完成迁移与种子初始化，失败弹出错误提示；`InMemory` 实现仅保留给单元测试。
+- 报警历史持久化：
+  - 新增 `AlarmHistoryRecord` 与 `IAlarmHistoryRepository` / `SqliteAlarmHistoryRepository`（按 `incident_id` Upsert、按点位查询、按连接查询待确认、按保留天数删除已关闭记录）。
+  - `AlarmHistoryPersistenceService` 使用单消费者 Channel 按顺序异步写入报警事件；`ConnectionMonitorTabViewModel` 在 Raised/Escalated/Acknowledged/Returned/Cleared 事件中落库并记录确认人。
+  - 启动/重建监控标签时从数据库加载未关闭的待确认报警（`LoadPersistedAlarmsAsync`）；重启后保留待确认并显示在点位徽标/待确认下拉/报警历史窗口；历史报警可直接在窗口确认，更新数据库并记录确认人。
+  - 打开报警历史窗口前按点位加载最近 200 条持久化历史并与内存实时记录合并去重。
+- 操作审计日志：
+  - 新增 `OperationLogRecord`、`IOperationLogRepository` / `SqliteOperationLogRepository` 与 `OperationLogService` 异步写队列。
+  - 已接入：登录成功/失败、退出登录、用户创建/更新/删除（含权限不足失败）、配置加载/保存、点位写入成功/失败、报警确认成功/失败、报警清除事件。
+  - 原始 Hex 报文和运行日志仍不写入 SQLite，保持 NLog/内存方式。
+- 过期清理：
+  - `PersistenceCleanupService` 按 `DatabaseOptions.RetentionDays` 与 `CleanupIntervalHours` 在启动时和周期性地删除过期已关闭报警历史与过期操作日志；未关闭的待确认报警即使超过保留天数也不会被删除。
+  - 应用退出时按顺序停止监控会话、停止清理定时器、退出登录、排空报警历史写入队列与操作审计队列。
+- 测试：
+  - 新增 `SqlitePersistenceTests` 7 个：迁移与种子幂等、管理员登录/退出持久化及启动离线重置、用户与权限事务 CRUD、报警历史 Upsert/查询/保留清理、操作日志清理、持久化队列与清理服务、监控标签加载历史待确认并确认历史报警（含确认人与审计日志）。
+  - `MonitoringSessionTests` 集成测试接入真实临时 SQLite：实时报警落库、确认状态与确认人落库、写入与确认操作审计、重连/断开清理。
+
+### 验证结果
+
+- `dotnet build Him.sln`：成功，0 警告，0 错误。
+- `dotnet test tests/Him.Tests/Him.Tests.csproj`：148 个测试全部通过。
+- `Him.Desktop.exe` 实机 UI 自动化：启动自动创建 `DBSQL/him.db`，`admin` 登录/退出后数据库中用户状态、最近登录时间及 Auth/Login、Auth/Logout 审计记录正确写入并可再次启动复用。

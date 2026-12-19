@@ -1,5 +1,6 @@
 using System;
 using System.Windows;
+using Him.Application.Auditing;
 using Him.Application.Configuration;
 using Him.Application.Identity;
 using Him.Application.Monitoring;
@@ -8,8 +9,8 @@ using Him.Application.Security;
 using Him.Desktop.Services;
 using Him.Desktop.ViewModels;
 using Him.Desktop.Views;
-using Him.Persistence.InMemory;
 using Him.Persistence.Repositories;
+using Him.Persistence.Sqlite;
 using Prism.DryIoc;
 using Prism.Ioc;
 using Prism.Mvvm;
@@ -20,6 +21,22 @@ namespace Him.Desktop
     {
         protected override Window CreateShell()
         {
+            try
+            {
+                Container.Resolve<DatabaseInitializer>().InitializeAsync().GetAwaiter().GetResult();
+                Container.Resolve<SqliteIdentitySeed>().EnsureSeededAsync().GetAwaiter().GetResult();
+                Container.Resolve<PersistenceCleanupService>().Start();
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(
+                    $"数据库初始化失败：{ex.Message}",
+                    "HIM 工业上位机",
+                    MessageBoxButton.OK,
+                    MessageBoxImage.Error);
+                throw;
+            }
+
             return Container.Resolve<ShellWindow>();
         }
 
@@ -27,16 +44,27 @@ namespace Him.Desktop
         {
             var hasher = new Pbkdf2PasswordHasher();
             var timeProvider = TimeProvider.System;
-            var store = IdentitySeed.CreateDefaultStore(hasher, timeProvider);
             var session = new UserSession();
+            var databaseOptions = DatabaseSettingsLoader.Load();
+            var connectionFactory = new SqliteConnectionFactory(databaseOptions);
 
             containerRegistry.RegisterInstance<IPasswordHasher>(hasher);
             containerRegistry.RegisterInstance<TimeProvider>(timeProvider);
-            containerRegistry.RegisterInstance<InMemoryIdentityStore>(store);
             containerRegistry.RegisterInstance<UserSession>(session);
             containerRegistry.RegisterInstance<IUserSession>(session);
-            containerRegistry.RegisterSingleton<IUserRepository, InMemoryUserRepository>();
-            containerRegistry.RegisterSingleton<IPermissionRepository, InMemoryPermissionRepository>();
+            containerRegistry.RegisterInstance(databaseOptions);
+            containerRegistry.RegisterInstance(connectionFactory);
+
+            containerRegistry.RegisterSingleton<DatabaseInitializer>();
+            containerRegistry.RegisterSingleton<SqliteIdentitySeed>();
+            containerRegistry.RegisterSingleton<IUserRepository, SqliteUserRepository>();
+            containerRegistry.RegisterSingleton<IPermissionRepository, SqlitePermissionRepository>();
+            containerRegistry.RegisterSingleton<IAlarmHistoryRepository, SqliteAlarmHistoryRepository>();
+            containerRegistry.RegisterSingleton<IOperationLogRepository, SqliteOperationLogRepository>();
+            containerRegistry.RegisterSingleton<IOperationLogService, OperationLogService>();
+            containerRegistry.RegisterSingleton<IAlarmHistoryPersistenceService, AlarmHistoryPersistenceService>();
+            containerRegistry.RegisterSingleton<PersistenceCleanupService>();
+
             containerRegistry.RegisterSingleton<IAuthService, AuthService>();
             containerRegistry.RegisterSingleton<IUserManagementService, UserManagementService>();
             containerRegistry.RegisterSingleton<IPermissionService, PermissionService>();
@@ -71,7 +99,37 @@ namespace Him.Desktop
 
             try
             {
+                Container.Resolve<PersistenceCleanupService>().DisposeAsync().AsTask().GetAwaiter().GetResult();
+            }
+            catch
+            {
+            }
+
+            try
+            {
                 Container.Resolve<IAuthService>().LogoutAsync().GetAwaiter().GetResult();
+            }
+            catch
+            {
+            }
+
+            try
+            {
+                if (Container.Resolve<IAlarmHistoryPersistenceService>() is IAsyncDisposable alarmPersistence)
+                {
+                    alarmPersistence.DisposeAsync().AsTask().GetAwaiter().GetResult();
+                }
+            }
+            catch
+            {
+            }
+
+            try
+            {
+                if (Container.Resolve<IOperationLogService>() is IAsyncDisposable auditPersistence)
+                {
+                    auditPersistence.DisposeAsync().AsTask().GetAwaiter().GetResult();
+                }
             }
             catch
             {

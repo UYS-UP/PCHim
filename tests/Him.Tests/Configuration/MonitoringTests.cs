@@ -1,6 +1,7 @@
 using System.Collections.ObjectModel;
 using Him.Acquisition;
 using Him.Alarms;
+using Him.Application.Auditing;
 using Him.Application.Configuration;
 using Him.Application.Identity;
 using Him.Application.Monitoring;
@@ -8,6 +9,7 @@ using Him.Application.Permissions;
 using Him.Configuration;
 using Him.Core.Points;
 using Him.Persistence.Entities;
+using Him.Persistence.Repositories;
 using NUnit.Framework;
 
 namespace Him.Tests.Configuration;
@@ -483,7 +485,7 @@ public class MonitoringTests
         Assert.That(history.ErrorMessage, Does.Contain("alarms.ack"));
         Assert.That(point.PendingAlarmHistory, Has.Count.EqualTo(1));
 
-        tab.OpenAlarmHistory(point);
+        await tab.OpenAlarmHistoryAsync(point);
         Assert.That(dialogs.Shown, Has.Count.EqualTo(1));
         Assert.That(dialogs.Shown[0].PointTitle, Does.Contain(point.PointId));
     }
@@ -504,7 +506,15 @@ public class MonitoringTests
         Assert.That(workspace.SourcePath, Is.EqualTo(files.OpenPath));
         Assert.That(workspace.Version, Is.EqualTo(1));
 
-        var monitor = new MonitoringViewModel(permission, files, prompts, workspace, new FakeAlarmHistoryDialogService());
+        var monitor = new MonitoringViewModel(
+            permission,
+            files,
+            prompts,
+            workspace,
+            new FakeAlarmHistoryDialogService(),
+            new FakeAlarmHistoryRepository(),
+            new FakeAlarmHistoryPersistenceService(),
+            new FakeOperationLogService());
         monitor.Initialize();
         Assert.That(monitor.Connections.Count, Is.EqualTo(2));
 
@@ -524,7 +534,15 @@ public class MonitoringTests
         var files = new FakeFileService();
         var prompts = new FakePromptService();
         var workspace = new ConfigurationWorkspace();
-        var viewModel = new MonitoringViewModel(permission, files, prompts, workspace, new FakeAlarmHistoryDialogService());
+        var viewModel = new MonitoringViewModel(
+            permission,
+            files,
+            prompts,
+            workspace,
+            new FakeAlarmHistoryDialogService(),
+            new FakeAlarmHistoryRepository(),
+            new FakeAlarmHistoryPersistenceService(),
+            new FakeOperationLogService());
         return new TestEnvironment(permission, files, prompts, workspace, viewModel);
     }
 
@@ -622,6 +640,92 @@ public class MonitoringTests
         public void Show(AlarmHistoryViewModel viewModel)
         {
             Shown.Add(viewModel);
+        }
+    }
+
+    private sealed class FakeAlarmHistoryRepository : IAlarmHistoryRepository
+    {
+        public List<AlarmHistoryRecord> Records { get; } = new List<AlarmHistoryRecord>();
+
+        public Task UpsertAsync(AlarmHistoryRecord record, CancellationToken cancellationToken = default)
+        {
+            Records.RemoveAll(item => item.IncidentId == record.IncidentId);
+            Records.Add(record);
+            return Task.CompletedTask;
+        }
+
+        public Task<IReadOnlyList<AlarmHistoryRecord>> GetByPointAsync(
+            string connectionId,
+            string deviceId,
+            string pointId,
+            int limit = 200,
+            CancellationToken cancellationToken = default)
+        {
+            IReadOnlyList<AlarmHistoryRecord> result = Records
+                .Where(item => item.ConnectionId == connectionId && item.DeviceId == deviceId && item.PointId == pointId)
+                .ToList();
+            return Task.FromResult(result);
+        }
+
+        public Task<IReadOnlyList<AlarmHistoryRecord>> GetPendingByConnectionAsync(
+            string connectionId,
+            CancellationToken cancellationToken = default)
+        {
+            IReadOnlyList<AlarmHistoryRecord> result = Records
+                .Where(item => item.ConnectionId == connectionId && !item.IsClosed && (item.Status == 0 || item.Status == 2))
+                .ToList();
+            return Task.FromResult(result);
+        }
+
+        public Task<int> DeleteClosedBeforeAsync(DateTime cutoffUtc, CancellationToken cancellationToken = default)
+        {
+            return Task.FromResult(Records.RemoveAll(item => item.IsClosed && item.LastChangedAtUtc < cutoffUtc));
+        }
+    }
+
+    private sealed class FakeAlarmHistoryPersistenceService : IAlarmHistoryPersistenceService
+    {
+        public List<AlarmHistoryRecord> Enqueued { get; } = new List<AlarmHistoryRecord>();
+
+        public void Enqueue(AlarmHistoryRecord record)
+        {
+            Enqueued.Add(record);
+        }
+
+        public Task FlushAsync(CancellationToken cancellationToken = default)
+        {
+            return Task.CompletedTask;
+        }
+    }
+
+    private sealed class FakeOperationLogService : IOperationLogService
+    {
+        public List<OperationLogRecord> Records { get; } = new List<OperationLogRecord>();
+
+        public void Log(
+            long? userId,
+            string username,
+            string category,
+            string action,
+            string target,
+            bool success,
+            string? detail = null)
+        {
+            Records.Add(new OperationLogRecord
+            {
+                UserId = userId,
+                Username = username,
+                Category = category,
+                Action = action,
+                Target = target,
+                IsSuccess = success,
+                Detail = detail ?? string.Empty
+            });
+        }
+
+        public Task FlushAsync(CancellationToken cancellationToken = default)
+        {
+            return Task.CompletedTask;
         }
     }
 

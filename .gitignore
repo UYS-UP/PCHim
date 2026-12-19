@@ -39,3 +39,9 @@ Thumbs.db
 # Misc
 *.tmp
 *.log
+
+# Local SQLite database
+DBSQL/*.db
+DBSQL/*.db-wal
+DBSQL/*.db-shm
+DBSQL/*.db-journal

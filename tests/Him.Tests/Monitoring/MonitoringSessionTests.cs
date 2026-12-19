@@ -1,7 +1,12 @@
 using System.Collections.Concurrent;
 using Him.Alarms;
+using Him.Application.Auditing;
 using Him.Application.Monitoring;
+using Him.Application.Permissions;
 using Him.Configuration;
+using Him.Persistence.Entities;
+using Him.Persistence.Sqlite;
+using Microsoft.Data.Sqlite;
 using NUnit.Framework;
 
 namespace Him.Tests.Monitoring;
@@ -59,13 +64,30 @@ public class MonitoringSessionTests
         Assert.That(load.IsSuccess, Is.True, string.Join("; ", load.Errors));
         var definition = MonitoringConfigProjector.Project(load.Config!)[0];
 
+        var tempDirectory = Path.Combine(Path.GetTempPath(), "HimTests", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(tempDirectory);
+        var factory = new SqliteConnectionFactory(new DatabaseOptions(Path.Combine(tempDirectory, "him.db")));
+        await new DatabaseInitializer(factory).InitializeAsync();
+        var alarmRepository = new SqliteAlarmHistoryRepository(factory);
+        var logRepository = new SqliteOperationLogRepository(factory);
+        var alarmPersistence = new AlarmHistoryPersistenceService(alarmRepository);
+        var audit = new OperationLogService(logRepository);
+
         var previousContext = SynchronizationContext.Current;
         var context = new QueueSynchronizationContext();
         ConnectionMonitorTabViewModel? tab = null;
         try
         {
             SynchronizationContext.SetSynchronizationContext(context);
-            tab = new ConnectionMonitorTabViewModel(definition, TimeProvider.System, context);
+            tab = new ConnectionMonitorTabViewModel(
+                definition,
+                TimeProvider.System,
+                context,
+                null,
+                new FixedPermissionService(new UserEntity { Id = 1, Username = "admin" }),
+                alarmRepository,
+                alarmPersistence,
+                audit);
             SynchronizationContext.SetSynchronizationContext(previousContext);
             var point = tab.Devices[0].Points[0];
 
@@ -113,6 +135,12 @@ public class MonitoringSessionTests
             Assert.That(point.HasPendingAlarmHistory, Is.True);
             Assert.That(point.AlarmHistoryButtonText, Does.Contain("待确认 1"));
 
+            await alarmPersistence.FlushAsync();
+            var persistedPending = await alarmRepository.GetByPointAsync("tcp-1", "dev-1", "pt-value");
+            Assert.That(persistedPending, Has.Count.EqualTo(1));
+            Assert.That(persistedPending[0].Status, Is.EqualTo((int)PointAlarmStatus.ActiveUnacknowledged));
+            Assert.That(persistedPending[0].IsClosed, Is.False);
+
             var pending = point.PendingAlarmHistory[0];
             var acknowledged = await tab.AcknowledgeAlarmAsync(pending);
             context.Drain();
@@ -125,6 +153,12 @@ public class MonitoringSessionTests
             Assert.That(point.HasPendingAlarmHistory, Is.False);
             Assert.That(point.AlarmText, Is.EqualTo("高·已确认"));
             Assert.That(tab.RuntimeLogs.Any(line => line.Contains("已确认报警")), Is.True);
+            await alarmPersistence.FlushAsync();
+            var persistedAck = await alarmRepository.GetByPointAsync("tcp-1", "dev-1", "pt-value");
+            Assert.That(persistedAck, Has.Count.EqualTo(1));
+            Assert.That(persistedAck[0].Status, Is.EqualTo((int)PointAlarmStatus.ActiveAcknowledged));
+            Assert.That(persistedAck[0].AcknowledgedByUsername, Is.EqualTo("admin"));
+            Assert.That(persistedAck[0].AcknowledgedAtUtc, Is.Not.Null);
 
             var trendVersion = point.GetTrendSnapshot().Version;
             await tab.ReadPointAsync(point);
@@ -145,6 +179,11 @@ public class MonitoringSessionTests
             Assert.That(point.WriteValueText, Is.Empty);
             Assert.That(tab.RuntimeLogs.Any(line => line.Contains("写入")), Is.True);
 
+            await audit.FlushAsync();
+            var auditLogs = await logRepository.GetRecentAsync(20);
+            Assert.That(auditLogs.Any(l => l.Category == "Alarm" && l.Action == "AcknowledgeAlarm" && l.IsSuccess && l.Username == "admin"), Is.True);
+            Assert.That(auditLogs.Any(l => l.Category == "Device" && l.Action == "WritePoint" && l.IsSuccess && l.Detail.Contains("250")), Is.True);
+
             await tab.ToggleConnectionCommand.ExecuteAsync(null);
             context.Drain();
             tab.Refresh();
@@ -160,7 +199,37 @@ public class MonitoringSessionTests
             {
                 await tab.ShutdownAsync();
             }
+
+            await alarmPersistence.DisposeAsync();
+            await audit.DisposeAsync();
+            SqliteConnection.ClearAllPools();
+            try
+            {
+                Directory.Delete(tempDirectory, true);
+            }
+            catch (IOException)
+            {
+            }
+            catch (UnauthorizedAccessException)
+            {
+            }
         }
+    }
+
+    private sealed class FixedPermissionService : IPermissionService
+    {
+        private readonly UserEntity? _currentUser;
+
+        public FixedPermissionService(UserEntity? currentUser)
+        {
+            _currentUser = currentUser;
+        }
+
+        public bool HasPermission(string permissionCode) => true;
+
+        public bool IsAuthenticated => true;
+
+        public UserEntity? CurrentUser => _currentUser;
     }
 
     private sealed class QueueSynchronizationContext : SynchronizationContext

@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
+using Him.Application.Auditing;
 using Him.Application.Security;
 using Him.Persistence.Entities;
 using Him.Persistence.Repositories;
@@ -17,19 +18,22 @@ namespace Him.Application.Identity
         private readonly IPasswordHasher _passwordHasher;
         private readonly UserSession _session;
         private readonly TimeProvider _timeProvider;
+        private readonly IOperationLogService? _operationLog;
 
         public UserManagementService(
             IUserRepository userRepository,
             IPermissionRepository permissionRepository,
             IPasswordHasher passwordHasher,
             UserSession session,
-            TimeProvider? timeProvider = null)
+            TimeProvider? timeProvider = null,
+            IOperationLogService? operationLog = null)
         {
             _userRepository = userRepository;
             _permissionRepository = permissionRepository;
             _passwordHasher = passwordHasher;
             _session = session;
             _timeProvider = timeProvider ?? TimeProvider.System;
+            _operationLog = operationLog;
         }
 
         public async Task<IReadOnlyList<UserDetails>> GetUsersAsync(CancellationToken cancellationToken = default)
@@ -60,6 +64,7 @@ namespace Him.Application.Identity
         {
             if (!_session.HasPermission(PermissionCodes.UsersManage))
             {
+                LogAudit("CreateUser", username ?? string.Empty, false, "权限不足。");
                 return OperationResult.Fail("权限不足，无法管理用户。");
             }
 
@@ -98,12 +103,13 @@ namespace Him.Application.Identity
 
             try
             {
-                var id = await _userRepository.AddAsync(user, cancellationToken).ConfigureAwait(false);
-                await _userRepository.SetPermissionIdsAsync(id, permissionIds, cancellationToken).ConfigureAwait(false);
+                await _userRepository.AddWithPermissionsAsync(user, permissionIds, cancellationToken).ConfigureAwait(false);
+                LogAudit("CreateUser", name, true, $"权限数量={permissionIds?.Count ?? 0}");
                 return OperationResult.Ok();
             }
             catch (InvalidOperationException ex)
             {
+                LogAudit("CreateUser", name, false, ex.Message);
                 return OperationResult.Fail(ex.Message);
             }
         }
@@ -117,6 +123,7 @@ namespace Him.Application.Identity
         {
             if (!_session.HasPermission(PermissionCodes.UsersManage))
             {
+                LogAudit("UpdateUser", userId.ToString(), false, "权限不足。");
                 return OperationResult.Fail("权限不足，无法管理用户。");
             }
 
@@ -178,12 +185,12 @@ namespace Him.Application.Identity
 
             try
             {
-                await _userRepository.UpdateAsync(user, cancellationToken).ConfigureAwait(false);
-                await _userRepository.SetPermissionIdsAsync(userId, effectivePermissionIds, cancellationToken)
+                await _userRepository.UpdateWithPermissionsAsync(user, effectivePermissionIds, cancellationToken)
                     .ConfigureAwait(false);
             }
             catch (InvalidOperationException ex)
             {
+                LogAudit("UpdateUser", name, false, ex.Message);
                 return OperationResult.Fail(ex.Message);
             }
 
@@ -193,6 +200,7 @@ namespace Him.Application.Identity
                 _session.SetSession(user, codes);
             }
 
+            LogAudit("UpdateUser", name, true, $"权限数量={effectivePermissionIds?.Count ?? 0}");
             return OperationResult.Ok();
         }
 
@@ -200,6 +208,7 @@ namespace Him.Application.Identity
         {
             if (!_session.HasPermission(PermissionCodes.UsersManage))
             {
+                LogAudit("DeleteUser", userId.ToString(), false, "权限不足。");
                 return OperationResult.Fail("权限不足，无法管理用户。");
             }
 
@@ -220,8 +229,28 @@ namespace Him.Application.Identity
                 return OperationResult.Fail("不能删除当前登录用户。");
             }
 
-            await _userRepository.DeleteAsync(userId, cancellationToken).ConfigureAwait(false);
-            return OperationResult.Ok();
+            try
+            {
+                await _userRepository.DeleteAsync(userId, cancellationToken).ConfigureAwait(false);
+                LogAudit("DeleteUser", user.Username, true);
+                return OperationResult.Ok();
+            }
+            catch (Exception ex)
+            {
+                LogAudit("DeleteUser", user.Username, false, ex.Message);
+                return OperationResult.Fail(ex.Message);
+            }
+        }
+
+        private void LogAudit(string action, string target, bool success, string? detail = null)
+        {
+            if (_operationLog == null)
+            {
+                return;
+            }
+
+            var actor = _session.CurrentUser;
+            _operationLog.Log(actor?.Id, actor?.Username ?? string.Empty, "User", action, target, success, detail);
         }
 
         private static OperationResult ValidateUsername(string username)

@@ -9,6 +9,7 @@ using System.Security;
 using System.Text.Json;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using Him.Application.Auditing;
 using Him.Application.Identity;
 using Him.Application.Permissions;
 using Him.Configuration;
@@ -22,6 +23,7 @@ namespace Him.Application.Configuration
         private readonly IConfigFileService _fileService;
         private readonly IConfigPromptService _promptService;
         private readonly ConfigurationWorkspace? _workspace;
+        private readonly IOperationLogService? _operationLog;
         private bool _syncingSelection;
         private long _workspaceVersion = -1;
 
@@ -29,12 +31,14 @@ namespace Him.Application.Configuration
             IPermissionService permissionService,
             IConfigFileService fileService,
             IConfigPromptService promptService,
-            ConfigurationWorkspace? workspace = null)
+            ConfigurationWorkspace? workspace = null,
+            IOperationLogService? operationLog = null)
         {
             _permissionService = permissionService ?? throw new ArgumentNullException(nameof(permissionService));
             _fileService = fileService ?? throw new ArgumentNullException(nameof(fileService));
             _promptService = promptService ?? throw new ArgumentNullException(nameof(promptService));
             _workspace = workspace;
+            _operationLog = operationLog;
         }
 
         public ObservableCollection<ConnectionNodeViewModel> Connections { get; } = new ObservableCollection<ConnectionNodeViewModel>();
@@ -242,6 +246,8 @@ namespace Him.Application.Configuration
             {
                 _workspaceVersion = _workspace.Version;
             }
+
+            LogAudit("LoadConfig", path, true);
         }
 
         [RelayCommand]
@@ -268,6 +274,7 @@ namespace Him.Application.Configuration
             if (errors.Count > 0)
             {
                 ErrorMessage = "配置校验未通过，请修正后再保存：" + Environment.NewLine + FormatErrors(errors);
+                LogAudit("SaveConfig", string.Empty, false, "配置校验未通过。");
                 return;
             }
 
@@ -316,6 +323,8 @@ namespace Him.Application.Configuration
             {
                 _workspaceVersion = _workspace.Version;
             }
+
+            LogAudit("SaveConfig", path, true);
         }
 
         [RelayCommand]
@@ -681,6 +690,17 @@ namespace Him.Application.Configuration
             }
 
             return candidate;
+        }
+
+        private void LogAudit(string action, string target, bool success, string? detail = null)
+        {
+            if (_operationLog == null)
+            {
+                return;
+            }
+
+            var actor = _permissionService.CurrentUser;
+            _operationLog.Log(actor?.Id, actor?.Username ?? string.Empty, "Config", action, target, success, detail);
         }
 
         private void ClearMessages()

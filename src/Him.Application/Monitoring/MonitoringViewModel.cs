@@ -8,11 +8,13 @@ using System.Threading;
 using System.Threading.Tasks;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using Him.Application.Auditing;
 using Him.Application.Configuration;
 using Him.Application.Identity;
 using Him.Application.Permissions;
 using Him.Configuration;
 using Him.Configuration.Validation;
+using Him.Persistence.Repositories;
 
 namespace Him.Application.Monitoring
 {
@@ -24,6 +26,9 @@ namespace Him.Application.Monitoring
         private readonly ConfigurationWorkspace _workspace;
         private readonly TimeProvider _timeProvider;
         private readonly IAlarmHistoryDialogService _alarmHistoryDialogService;
+        private readonly IAlarmHistoryRepository _alarmHistoryRepository;
+        private readonly IAlarmHistoryPersistenceService _alarmHistoryPersistenceService;
+        private readonly IOperationLogService _operationLogService;
         private SynchronizationContext? _uiContext;
         private long _appliedWorkspaceVersion = -1;
         private ProjectJsonConfig? _appliedConfig;
@@ -34,6 +39,9 @@ namespace Him.Application.Monitoring
             IConfigPromptService promptService,
             ConfigurationWorkspace workspace,
             IAlarmHistoryDialogService alarmHistoryDialogService,
+            IAlarmHistoryRepository alarmHistoryRepository,
+            IAlarmHistoryPersistenceService alarmHistoryPersistenceService,
+            IOperationLogService operationLogService,
             TimeProvider? timeProvider = null)
         {
             _permissionService = permissionService ?? throw new ArgumentNullException(nameof(permissionService));
@@ -41,6 +49,9 @@ namespace Him.Application.Monitoring
             _promptService = promptService ?? throw new ArgumentNullException(nameof(promptService));
             _workspace = workspace ?? throw new ArgumentNullException(nameof(workspace));
             _alarmHistoryDialogService = alarmHistoryDialogService ?? throw new ArgumentNullException(nameof(alarmHistoryDialogService));
+            _alarmHistoryRepository = alarmHistoryRepository ?? throw new ArgumentNullException(nameof(alarmHistoryRepository));
+            _alarmHistoryPersistenceService = alarmHistoryPersistenceService ?? throw new ArgumentNullException(nameof(alarmHistoryPersistenceService));
+            _operationLogService = operationLogService ?? throw new ArgumentNullException(nameof(operationLogService));
             _timeProvider = timeProvider ?? TimeProvider.System;
             _uiContext = SynchronizationContext.Current;
         }
@@ -207,12 +218,17 @@ namespace Him.Application.Monitoring
 
                 foreach (var definition in definitions)
                 {
-                    Connections.Add(new ConnectionMonitorTabViewModel(
+                    var tab = new ConnectionMonitorTabViewModel(
                         definition,
                         _timeProvider,
                         _uiContext,
                         _alarmHistoryDialogService,
-                        _permissionService));
+                        _permissionService,
+                        _alarmHistoryRepository,
+                        _alarmHistoryPersistenceService,
+                        _operationLogService);
+                    Connections.Add(tab);
+                    _ = tab.LoadPersistedAlarmsAsync();
                 }
 
                 SelectedConnection = Connections.FirstOrDefault();
