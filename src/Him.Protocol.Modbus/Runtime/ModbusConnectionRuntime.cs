@@ -15,6 +15,7 @@ namespace Him.Protocol.Modbus
     public sealed class ModbusConnectionRuntime : IAsyncDisposable
     {
         private const int MAX_CONSECUTIVE_HIGH_PRIORITY = 8;
+        private const double AUTO_RECONNECT_BACKOFF_FACTOR = 2.0;
         private const int MAX_READ_BITS_QUANTITY = 2000;
         private const int MAX_READ_REGISTERS_QUANTITY = 125;
         private const int MAX_WRITE_COILS_QUANTITY = 1968;
@@ -111,7 +112,7 @@ namespace Him.Protocol.Modbus
                         $"连接 {_config.ConnectionId} 当前状态 {state} 不允许连接。"));
                 }
 
-                if (state == ModbusConnectionState.Faulted)
+                if (state == ModbusConnectionState.Faulted || state == ModbusConnectionState.Reconnecting)
                 {
                     await CleanupSessionAsync().ConfigureAwait(false);
                 }
@@ -161,7 +162,7 @@ namespace Him.Protocol.Modbus
                     _loopCts = loopCts;
                     _highPriorityStreak = 0;
                     _state = (int)ModbusConnectionState.Connected;
-                    _loopTask = Task.Run(() => HandleAsync(epoch, loopCts.Token));
+                    _loopTask = Task.Run(() => SuperviseAsync(epoch, loopCts.Token));
                 }
 
                 _logger.LogInformation("连接 {ConnectionId} 已建立，epoch={Epoch}。", _config.ConnectionId, _epoch);
@@ -451,9 +452,12 @@ namespace Him.Protocol.Modbus
             {
                 if (_state != (int)ModbusConnectionState.Connected)
                 {
+                    var stateMessage = _state == (int)ModbusConnectionState.Reconnecting
+                        ? $"连接 {_config.ConnectionId} 正在重连。"
+                        : $"连接 {_config.ConnectionId} 未连接。";
                     return ModbusResult<byte[]>.Fail(ModbusError.Connection(
                         ModbusConnectionError.NotConnected,
-                        $"连接 {_config.ConnectionId} 未连接。"));
+                        stateMessage));
                 }
 
                 requestId = ++_requestSequence;
@@ -522,7 +526,34 @@ namespace Him.Protocol.Modbus
             return result;
         }
 
-        private async Task HandleAsync(long epoch, CancellationToken loopToken)
+        private async Task SuperviseAsync(long epoch, CancellationToken loopToken)
+        {
+            while (!loopToken.IsCancellationRequested)
+            {
+                var faultError = await RunMailboxLoopAsync(epoch, loopToken).ConfigureAwait(false);
+                if (!faultError.HasValue || loopToken.IsCancellationRequested)
+                {
+                    break;
+                }
+
+                var willReconnect = _config.EnableAutoReconnect;
+                await FaultConnectionAsync(faultError.Value, willReconnect).ConfigureAwait(false);
+                if (!willReconnect || loopToken.IsCancellationRequested)
+                {
+                    break;
+                }
+
+                var nextEpoch = await ReconnectLoopAsync(loopToken).ConfigureAwait(false);
+                if (!nextEpoch.HasValue)
+                {
+                    break;
+                }
+
+                epoch = nextEpoch.Value;
+            }
+        }
+
+        private async Task<ModbusError?> RunMailboxLoopAsync(long epoch, CancellationToken loopToken)
         {
             ModbusError? faultError = null;
             try
@@ -563,10 +594,118 @@ namespace Him.Protocol.Modbus
                     $"连接处理循环异常: {ex.Message}");
             }
 
-            if (faultError.HasValue && !loopToken.IsCancellationRequested)
+            return faultError;
+        }
+
+        private async Task<long?> ReconnectLoopAsync(CancellationToken loopToken)
+        {
+            var maxAttempts = _config.AutoReconnectMaxAttempts;
+            for (var attempt = 1; attempt <= maxAttempts; attempt++)
             {
-                await FaultConnectionAsync(faultError.Value).ConfigureAwait(false);
+                if (loopToken.IsCancellationRequested)
+                {
+                    return null;
+                }
+
+                var delay = GetReconnectDelay(attempt - 1);
+                _logger.LogInformation(
+                    "连接 {ConnectionId} 将在 {DelayMs:0}ms 后进行第 {Attempt}/{MaxAttempts} 次自动重连。",
+                    _config.ConnectionId,
+                    delay.TotalMilliseconds,
+                    attempt,
+                    maxAttempts);
+
+                try
+                {
+                    await Task.Delay(delay, loopToken).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException) when (loopToken.IsCancellationRequested)
+                {
+                    return null;
+                }
+
+                if (loopToken.IsCancellationRequested)
+                {
+                    return null;
+                }
+
+                try
+                {
+                    await _transport.OpenAsync(_config.ConnectTimeout, loopToken).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException) when (loopToken.IsCancellationRequested)
+                {
+                    await CloseTransportQuietlyAsync().ConfigureAwait(false);
+                    return null;
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogWarning(
+                        ex,
+                        "连接 {ConnectionId} 第 {Attempt}/{MaxAttempts} 次自动重连失败。",
+                        _config.ConnectionId,
+                        attempt,
+                        maxAttempts);
+                    continue;
+                }
+
+                var reconnected = false;
+                long newEpoch = 0;
+                lock (_sync)
+                {
+                    if (!loopToken.IsCancellationRequested && _state == (int)ModbusConnectionState.Reconnecting)
+                    {
+                        newEpoch = ++_epoch;
+                        _highPriorityStreak = 0;
+                        _state = (int)ModbusConnectionState.Connected;
+                        reconnected = true;
+                    }
+                }
+
+                if (!reconnected)
+                {
+                    await CloseTransportQuietlyAsync().ConfigureAwait(false);
+                    return null;
+                }
+
+                _logger.LogInformation("连接 {ConnectionId} 自动重连成功，epoch={Epoch}。", _config.ConnectionId, newEpoch);
+                return newEpoch;
             }
+
+            if (!loopToken.IsCancellationRequested)
+            {
+                _logger.LogError(
+                    "连接 {ConnectionId} 达到最大自动重连次数 {MaxAttempts}，进入 Faulted。",
+                    _config.ConnectionId,
+                    maxAttempts);
+                lock (_sync)
+                {
+                    if (_state == (int)ModbusConnectionState.Reconnecting)
+                    {
+                        _state = (int)ModbusConnectionState.Faulted;
+                    }
+                }
+            }
+
+            return null;
+        }
+
+        private TimeSpan GetReconnectDelay(int attemptIndex)
+        {
+            var initialMs = _config.AutoReconnectInitialDelay.TotalMilliseconds;
+            var maxMs = _config.AutoReconnectMaxDelay.TotalMilliseconds;
+            var delayMs = initialMs * Math.Pow(AUTO_RECONNECT_BACKOFF_FACTOR, attemptIndex);
+            if (double.IsInfinity(delayMs) || delayMs > maxMs)
+            {
+                delayMs = maxMs;
+            }
+
+            if (delayMs < initialMs)
+            {
+                delayMs = initialMs;
+            }
+
+            return TimeSpan.FromMilliseconds(delayMs);
         }
 
         private bool TryDequeueMessage(out MailboxMessage? message)
@@ -713,12 +852,22 @@ namespace Him.Protocol.Modbus
             return invalidError;
         }
 
-        private async Task FaultConnectionAsync(ModbusError faultError)
+        private async Task FaultConnectionAsync(ModbusError faultError, bool willReconnect)
         {
-            _logger.LogWarning(
-                "连接 {ConnectionId} 发生连接级错误，进入 Faulted: {Error}",
-                _config.ConnectionId,
-                faultError.ToString());
+            if (willReconnect)
+            {
+                _logger.LogWarning(
+                    "连接 {ConnectionId} 发生连接级错误，准备自动重连: {Error}",
+                    _config.ConnectionId,
+                    faultError.ToString());
+            }
+            else
+            {
+                _logger.LogWarning(
+                    "连接 {ConnectionId} 发生连接级错误，进入 Faulted: {Error}",
+                    _config.ConnectionId,
+                    faultError.ToString());
+            }
 
             await CloseTransportQuietlyAsync().ConfigureAwait(false);
 
@@ -726,7 +875,7 @@ namespace Him.Protocol.Modbus
             {
                 if (_state == (int)ModbusConnectionState.Connected)
                 {
-                    _state = (int)ModbusConnectionState.Faulted;
+                    _state = (int)(willReconnect ? ModbusConnectionState.Reconnecting : ModbusConnectionState.Faulted);
                 }
             }
 

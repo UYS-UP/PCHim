@@ -77,9 +77,25 @@ internal sealed class FakeTransport : ITransport
 
     private readonly object _sync = new();
     private readonly List<FakeModbusRequest> _requests = new();
+    private readonly List<DateTime> _openAttemptTimes = new();
     private OpenState? _state;
 
     public Func<FakeModbusRequest, CancellationToken, Task<byte[]?>>? Handler { get; set; }
+
+    public Exception? OpenException { get; set; }
+
+    public int OpenAttempts { get; private set; }
+
+    public IReadOnlyList<DateTime> OpenAttemptTimes
+    {
+        get
+        {
+            lock (_sync)
+            {
+                return _openAttemptTimes.ToArray();
+            }
+        }
+    }
 
     public int OpenCount { get; private set; }
 
@@ -110,6 +126,18 @@ internal sealed class FakeTransport : ITransport
     public Task OpenAsync(TimeSpan timeout, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
+        var openException = OpenException;
+        lock (_sync)
+        {
+            OpenAttempts++;
+            _openAttemptTimes.Add(DateTime.UtcNow);
+        }
+
+        if (openException != null)
+        {
+            return Task.FromException(openException);
+        }
+
         lock (_sync)
         {
             if (_state != null && !_state.Closed)

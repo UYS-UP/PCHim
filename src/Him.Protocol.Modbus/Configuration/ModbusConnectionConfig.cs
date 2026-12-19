@@ -11,6 +11,10 @@ namespace Him.Protocol.Modbus
         public const int DEFAULT_HIGH_PRIORITY_QUEUE_CAPACITY = 64;
         public const int DEFAULT_NORMAL_PRIORITY_QUEUE_CAPACITY = 256;
         public const bool DEFAULT_ENABLE_WRITE_READ_BACK = true;
+        public const bool DEFAULT_ENABLE_AUTO_RECONNECT = true;
+        public const int DEFAULT_AUTO_RECONNECT_INITIAL_DELAY_MILLISECONDS = 1000;
+        public const int DEFAULT_AUTO_RECONNECT_MAX_DELAY_MILLISECONDS = 30000;
+        public const int DEFAULT_AUTO_RECONNECT_MAX_ATTEMPTS = 10;
 
         public ModbusConnectionConfig(
             string connectionId,
@@ -21,7 +25,11 @@ namespace Him.Protocol.Modbus
             TimeSpan? requestTimeout = null,
             int highPriorityQueueCapacity = DEFAULT_HIGH_PRIORITY_QUEUE_CAPACITY,
             int normalPriorityQueueCapacity = DEFAULT_NORMAL_PRIORITY_QUEUE_CAPACITY,
-            bool enableWriteReadBack = DEFAULT_ENABLE_WRITE_READ_BACK)
+            bool enableWriteReadBack = DEFAULT_ENABLE_WRITE_READ_BACK,
+            bool enableAutoReconnect = DEFAULT_ENABLE_AUTO_RECONNECT,
+            TimeSpan? autoReconnectInitialDelay = null,
+            TimeSpan? autoReconnectMaxDelay = null,
+            int autoReconnectMaxAttempts = DEFAULT_AUTO_RECONNECT_MAX_ATTEMPTS)
             : this(
                 connectionId,
                 host,
@@ -33,7 +41,11 @@ namespace Him.Protocol.Modbus
                 requestTimeout,
                 highPriorityQueueCapacity,
                 normalPriorityQueueCapacity,
-                enableWriteReadBack)
+                enableWriteReadBack,
+                enableAutoReconnect,
+                autoReconnectInitialDelay,
+                autoReconnectMaxDelay,
+                autoReconnectMaxAttempts)
         {
         }
 
@@ -45,7 +57,11 @@ namespace Him.Protocol.Modbus
             TimeSpan? requestTimeout = null,
             int highPriorityQueueCapacity = DEFAULT_HIGH_PRIORITY_QUEUE_CAPACITY,
             int normalPriorityQueueCapacity = DEFAULT_NORMAL_PRIORITY_QUEUE_CAPACITY,
-            bool enableWriteReadBack = DEFAULT_ENABLE_WRITE_READ_BACK)
+            bool enableWriteReadBack = DEFAULT_ENABLE_WRITE_READ_BACK,
+            bool enableAutoReconnect = DEFAULT_ENABLE_AUTO_RECONNECT,
+            TimeSpan? autoReconnectInitialDelay = null,
+            TimeSpan? autoReconnectMaxDelay = null,
+            int autoReconnectMaxAttempts = DEFAULT_AUTO_RECONNECT_MAX_ATTEMPTS)
             : this(
                 connectionId,
                 string.Empty,
@@ -57,7 +73,11 @@ namespace Him.Protocol.Modbus
                 requestTimeout,
                 highPriorityQueueCapacity,
                 normalPriorityQueueCapacity,
-                enableWriteReadBack)
+                enableWriteReadBack,
+                enableAutoReconnect,
+                autoReconnectInitialDelay,
+                autoReconnectMaxDelay,
+                autoReconnectMaxAttempts)
         {
         }
 
@@ -72,7 +92,11 @@ namespace Him.Protocol.Modbus
             TimeSpan? requestTimeout,
             int highPriorityQueueCapacity,
             int normalPriorityQueueCapacity,
-            bool enableWriteReadBack)
+            bool enableWriteReadBack,
+            bool enableAutoReconnect,
+            TimeSpan? autoReconnectInitialDelay,
+            TimeSpan? autoReconnectMaxDelay,
+            int autoReconnectMaxAttempts)
         {
             ConnectionId = connectionId;
             Host = host;
@@ -87,6 +111,10 @@ namespace Him.Protocol.Modbus
             HighPriorityQueueCapacity = highPriorityQueueCapacity;
             NormalPriorityQueueCapacity = normalPriorityQueueCapacity;
             EnableWriteReadBack = enableWriteReadBack;
+            EnableAutoReconnect = enableAutoReconnect;
+            AutoReconnectInitialDelay = autoReconnectInitialDelay ?? TimeSpan.FromMilliseconds(DEFAULT_AUTO_RECONNECT_INITIAL_DELAY_MILLISECONDS);
+            AutoReconnectMaxDelay = autoReconnectMaxDelay ?? TimeSpan.FromMilliseconds(DEFAULT_AUTO_RECONNECT_MAX_DELAY_MILLISECONDS);
+            AutoReconnectMaxAttempts = autoReconnectMaxAttempts;
         }
 
         public string ConnectionId { get; }
@@ -108,6 +136,14 @@ namespace Him.Protocol.Modbus
         public int NormalPriorityQueueCapacity { get; }
 
         public bool EnableWriteReadBack { get; }
+
+        public bool EnableAutoReconnect { get; }
+
+        public TimeSpan AutoReconnectInitialDelay { get; }
+
+        public TimeSpan AutoReconnectMaxDelay { get; }
+
+        public int AutoReconnectMaxAttempts { get; }
 
         public IReadOnlyList<ModbusDeviceConfig> Devices { get; }
 
@@ -172,6 +208,26 @@ namespace Him.Protocol.Modbus
             if (NormalPriorityQueueCapacity <= 0)
             {
                 errors.Add($"ConnectionId={ConnectionId} 的 NormalPriorityQueueCapacity 必须大于 0。");
+            }
+
+            if (AutoReconnectInitialDelay <= TimeSpan.Zero)
+            {
+                errors.Add($"ConnectionId={ConnectionId} 的 AutoReconnectInitialDelay 必须大于 0。");
+            }
+
+            if (AutoReconnectMaxDelay <= TimeSpan.Zero)
+            {
+                errors.Add($"ConnectionId={ConnectionId} 的 AutoReconnectMaxDelay 必须大于 0。");
+            }
+
+            if (AutoReconnectMaxDelay < AutoReconnectInitialDelay)
+            {
+                errors.Add($"ConnectionId={ConnectionId} 的 AutoReconnectMaxDelay 不能小于 AutoReconnectInitialDelay。");
+            }
+
+            if (AutoReconnectMaxAttempts < 1)
+            {
+                errors.Add($"ConnectionId={ConnectionId} 的 AutoReconnectMaxAttempts 必须大于 0。");
             }
 
             var deviceIds = new HashSet<string>(StringComparer.Ordinal);

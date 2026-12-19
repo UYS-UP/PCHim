@@ -467,10 +467,195 @@ public class ModbusConnectionRuntimeTests
         Assert.That(result.IsSuccess, Is.True, result.Error.ToString());
     }
 
+    [Test]
+    public async Task Initial_Connect_Failure_Does_Not_Trigger_AutoReconnect()
+    {
+        var transport = new FakeTransport { OpenException = new IOException("open failed") };
+        var config = CreateConfig(
+            enableAutoReconnect: true,
+            autoReconnectInitialDelay: TimeSpan.FromMilliseconds(20),
+            autoReconnectMaxDelay: TimeSpan.FromMilliseconds(100),
+            autoReconnectMaxAttempts: 3);
+        await using var runtime = new ModbusConnectionRuntime(config, transport, TestLogger.Create<ModbusConnectionRuntime>());
+
+        var result = await runtime.ConnectAsync().WaitAsync(TEST_TIMEOUT);
+
+        Assert.That(result.IsSuccess, Is.False);
+        Assert.That(result.Error.Category, Is.EqualTo(ModbusErrorCategory.Connection));
+        Assert.That(result.Error.ConnectionError, Is.EqualTo(ModbusConnectionError.ConnectFailed));
+        Assert.That(runtime.State, Is.EqualTo(ModbusConnectionState.Disconnected));
+
+        await Task.Delay(150);
+        Assert.That(transport.OpenAttempts, Is.EqualTo(1));
+        Assert.That(runtime.State, Is.EqualTo(ModbusConnectionState.Disconnected));
+    }
+
+    [Test]
+    public async Task Fault_Triggers_AutoReconnect_With_Backoff_And_Recovers()
+    {
+        var slave = new FakeModbusSlave();
+        var transport = new FakeTransport();
+        var dropNextRead = true;
+        transport.Handler = async (request, cancellationToken) =>
+        {
+            if (dropNextRead && request.FunctionCode == 0x03)
+            {
+                dropNextRead = false;
+                return null;
+            }
+
+            return await slave.HandleAsync(request, cancellationToken).ConfigureAwait(false);
+        };
+
+        var config = CreateConfig(
+            enableWriteReadBack: false,
+            requestTimeout: TimeSpan.FromMilliseconds(100),
+            enableAutoReconnect: true,
+            autoReconnectInitialDelay: TimeSpan.FromMilliseconds(100),
+            autoReconnectMaxDelay: TimeSpan.FromMilliseconds(300),
+            autoReconnectMaxAttempts: 3);
+
+        await using var runtime = await ConnectAsync(transport, config);
+
+        var failed = await runtime.ReadHoldingRegistersAsync("dev-1", 0, 1).WaitAsync(TEST_TIMEOUT);
+        Assert.That(failed.IsSuccess, Is.False);
+        Assert.That(failed.Error.ConnectionError, Is.EqualTo(ModbusConnectionError.Timeout));
+
+        await WaitUntilAsync(() => runtime.State == ModbusConnectionState.Reconnecting);
+        await WaitUntilAsync(() => runtime.State == ModbusConnectionState.Connected && transport.OpenCount >= 2);
+
+        var times = transport.OpenAttemptTimes;
+        Assert.That(times.Count, Is.GreaterThanOrEqualTo(2));
+        Assert.That(times[1] - times[0], Is.GreaterThanOrEqualTo(TimeSpan.FromMilliseconds(80)));
+
+        var recovered = await runtime.ReadHoldingRegistersAsync("dev-1", 0, 1).WaitAsync(TEST_TIMEOUT);
+        Assert.That(recovered.IsSuccess, Is.True, recovered.Error.ToString());
+    }
+
+    [Test]
+    public async Task AutoReconnect_Backoff_Stops_At_MaxAttempts_And_Enters_Faulted()
+    {
+        var slave = new FakeModbusSlave();
+        var transport = new FakeTransport();
+        var dropNextRead = true;
+        transport.Handler = async (request, cancellationToken) =>
+        {
+            if (dropNextRead && request.FunctionCode == 0x03)
+            {
+                dropNextRead = false;
+                return null;
+            }
+
+            return await slave.HandleAsync(request, cancellationToken).ConfigureAwait(false);
+        };
+
+        var config = CreateConfig(
+            enableWriteReadBack: false,
+            requestTimeout: TimeSpan.FromMilliseconds(100),
+            enableAutoReconnect: true,
+            autoReconnectInitialDelay: TimeSpan.FromMilliseconds(40),
+            autoReconnectMaxDelay: TimeSpan.FromMilliseconds(100),
+            autoReconnectMaxAttempts: 3);
+
+        await using var runtime = await ConnectAsync(transport, config);
+        transport.OpenException = new IOException("reconnect failed");
+
+        var failed = await runtime.ReadHoldingRegistersAsync("dev-1", 0, 1).WaitAsync(TEST_TIMEOUT);
+        Assert.That(failed.IsSuccess, Is.False);
+
+        await WaitUntilAsync(() => runtime.State == ModbusConnectionState.Faulted);
+
+        Assert.That(transport.OpenAttempts, Is.EqualTo(4));
+        var times = transport.OpenAttemptTimes;
+        var firstBackoff = times[2] - times[1];
+        var secondBackoff = times[3] - times[2];
+        Assert.That(firstBackoff, Is.GreaterThanOrEqualTo(TimeSpan.FromMilliseconds(60)));
+        Assert.That(secondBackoff, Is.GreaterThanOrEqualTo(TimeSpan.FromMilliseconds(80)));
+    }
+
+    [Test]
+    public async Task Manual_Disconnect_During_Reconnect_Stops_AutoReconnect()
+    {
+        var transport = new FakeTransport
+        {
+            Handler = (request, cancellationToken) => Task.FromResult<byte[]?>(null)
+        };
+        var config = CreateConfig(
+            enableWriteReadBack: false,
+            requestTimeout: TimeSpan.FromMilliseconds(100),
+            enableAutoReconnect: true,
+            autoReconnectInitialDelay: TimeSpan.FromMilliseconds(300),
+            autoReconnectMaxDelay: TimeSpan.FromMilliseconds(300),
+            autoReconnectMaxAttempts: 3);
+
+        await using var runtime = await ConnectAsync(transport, config);
+
+        var failed = await runtime.ReadHoldingRegistersAsync("dev-1", 0, 1).WaitAsync(TEST_TIMEOUT);
+        Assert.That(failed.IsSuccess, Is.False);
+
+        await WaitUntilAsync(() => runtime.State == ModbusConnectionState.Reconnecting);
+        var disconnect = await runtime.DisconnectAsync().WaitAsync(TEST_TIMEOUT);
+        Assert.That(disconnect.IsSuccess, Is.True);
+        Assert.That(runtime.State, Is.EqualTo(ModbusConnectionState.Disconnected));
+
+        await Task.Delay(450);
+        Assert.That(transport.OpenAttempts, Is.EqualTo(1));
+        Assert.That(runtime.State, Is.EqualTo(ModbusConnectionState.Disconnected));
+    }
+
+    [Test]
+    public async Task Manual_Connect_During_Reconnect_Cancels_Backoff_And_Connects_Immediately()
+    {
+        var slave = new FakeModbusSlave();
+        var transport = new FakeTransport();
+        var dropNextRead = true;
+        transport.Handler = async (request, cancellationToken) =>
+        {
+            if (dropNextRead && request.FunctionCode == 0x03)
+            {
+                dropNextRead = false;
+                return null;
+            }
+
+            return await slave.HandleAsync(request, cancellationToken).ConfigureAwait(false);
+        };
+
+        var config = CreateConfig(
+            enableWriteReadBack: false,
+            requestTimeout: TimeSpan.FromMilliseconds(100),
+            enableAutoReconnect: true,
+            autoReconnectInitialDelay: TimeSpan.FromMilliseconds(1000),
+            autoReconnectMaxDelay: TimeSpan.FromMilliseconds(1000),
+            autoReconnectMaxAttempts: 3);
+
+        await using var runtime = await ConnectAsync(transport, config);
+
+        var failed = await runtime.ReadHoldingRegistersAsync("dev-1", 0, 1).WaitAsync(TEST_TIMEOUT);
+        Assert.That(failed.IsSuccess, Is.False);
+
+        await WaitUntilAsync(() => runtime.State == ModbusConnectionState.Reconnecting);
+
+        var stopwatch = Stopwatch.StartNew();
+        var reconnect = await runtime.ConnectAsync().WaitAsync(TEST_TIMEOUT);
+        stopwatch.Stop();
+
+        Assert.That(reconnect.IsSuccess, Is.True, reconnect.Error.ToString());
+        Assert.That(runtime.State, Is.EqualTo(ModbusConnectionState.Connected));
+        Assert.That(stopwatch.Elapsed, Is.LessThan(TimeSpan.FromMilliseconds(700)));
+        Assert.That(transport.OpenCount, Is.EqualTo(2));
+
+        var read = await runtime.ReadHoldingRegistersAsync("dev-1", 0, 1).WaitAsync(TEST_TIMEOUT);
+        Assert.That(read.IsSuccess, Is.True, read.Error.ToString());
+    }
+
     private static ModbusConnectionConfig CreateConfig(
         bool enableWriteReadBack = true,
         TimeSpan? requestTimeout = null,
-        int normalPriorityQueueCapacity = ModbusConnectionConfig.DEFAULT_NORMAL_PRIORITY_QUEUE_CAPACITY)
+        int normalPriorityQueueCapacity = ModbusConnectionConfig.DEFAULT_NORMAL_PRIORITY_QUEUE_CAPACITY,
+        bool enableAutoReconnect = false,
+        TimeSpan? autoReconnectInitialDelay = null,
+        TimeSpan? autoReconnectMaxDelay = null,
+        int autoReconnectMaxAttempts = ModbusConnectionConfig.DEFAULT_AUTO_RECONNECT_MAX_ATTEMPTS)
     {
         return new ModbusConnectionConfig(
             "conn-1",
@@ -483,7 +668,11 @@ public class ModbusConnectionRuntimeTests
             port: 8686,
             requestTimeout: requestTimeout ?? TimeSpan.FromSeconds(2),
             normalPriorityQueueCapacity: normalPriorityQueueCapacity,
-            enableWriteReadBack: enableWriteReadBack);
+            enableWriteReadBack: enableWriteReadBack,
+            enableAutoReconnect: enableAutoReconnect,
+            autoReconnectInitialDelay: autoReconnectInitialDelay,
+            autoReconnectMaxDelay: autoReconnectMaxDelay,
+            autoReconnectMaxAttempts: autoReconnectMaxAttempts);
     }
 
     private static async Task<ModbusConnectionRuntime> ConnectAsync(FakeTransport transport, ModbusConnectionConfig config)

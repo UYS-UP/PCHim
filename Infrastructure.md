@@ -51,10 +51,19 @@ Him.Protocol.Modbus
 ### 控制面
 
 - `ConnectAsync / DisconnectAsync` 使用 `SemaphoreSlim(1,1)` 串行化。
-- 状态：`Disconnected -> Connecting -> Connected -> Disconnecting -> Disconnected`，连接级异常进入 `Faulted`。
-- 每次成功连接 epoch 自增；请求携带 `(epoch, requestId)`。
-- `DisconnectAsync` 顺序：取消循环 Token → 关闭传输层打断阻塞读 → 失败所有 pending → 等待 `HandleAsync` 退出 → 释放传输资源。
+- 状态：`Disconnected -> Connecting -> Connected -> Disconnecting -> Disconnected`；连接级异常在开启自动重连时进入 `Reconnecting`，未开启或重试耗尽后进入 `Faulted`。
+- 每次成功连接（包括自动重连）epoch 自增；请求携带 `(epoch, requestId)`。
+- `DisconnectAsync` 顺序：取消循环 Token → 关闭传输层打断阻塞读 → 失败所有 pending → 等待监督循环退出 → 释放传输资源。
 - 锁 `_sync` 内只做状态、pending 表、入队等内存操作，不做 I/O、不等待循环、不触发用户回调。
+
+### 自动重连
+
+- 配置项：`ModbusConnectionConfig.EnableAutoReconnect`（默认 `true`）、`AutoReconnectInitialDelay`（默认 1s）、`AutoReconnectMaxDelay`（默认 30s）、`AutoReconnectMaxAttempts`（默认 10），`Validate()` 校验延迟为正数、最大值不小于初始值、最大次数大于 0。
+- 触发条件：只有已成功建立的连接在处理请求时发生连接级错误（超时、收发失败、协议违例、写后回读失败等）才触发自动重连；手动 `ConnectAsync` 首次连接失败只返回 `ConnectFailed`，不启动重连。
+- 退避算法：第 n 次重试等待 `min(初始延迟 * 2^(n-1), 最大延迟)`。
+- 状态流转：连接级错误 → 关闭传输、失败全部 pending、设备标记 Offline → 状态置为 `Reconnecting` → 按退避延迟调用 `ITransport.OpenAsync` → 成功则 epoch 自增并恢复邮箱循环，失败则继续下一次；达到 `AutoReconnectMaxAttempts` 后进入 `Faulted` 并停止。
+- 控制面交互：`DisconnectAsync` 取消监督循环并终止自动重连；在 `Reconnecting` 期间调用 `ConnectAsync` 会取消当前退避、清理旧监督循环并立即执行一次手动连接（该手动连接失败同样不会再次自动重连）。
+- 重连期间提交的请求快速返回 `Connection/NotConnected`（消息注明正在重连），不会进入邮箱排队。
 
 ### 数据面
 
@@ -140,7 +149,6 @@ Him.Protocol.Modbus
 ## 8. 当前限制
 
 - 单在途请求，未实现多请求流水线。
-- 手动 `ConnectAsync / DisconnectAsync`，未实现自动重连策略。
 - 无连接管理器，连接 ID 的跨连接唯一性待 JSON 配置阶段校验。
 - 未实现句柄/租约、点位缓存和采集调度器。
 - 无配置文件加载，当前配置由代码硬编码创建。

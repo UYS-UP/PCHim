@@ -16,6 +16,27 @@ public class ModbusConfigTests
         Assert.That(config.EnableWriteReadBack, Is.True);
         Assert.That(config.ConnectTimeout, Is.EqualTo(TimeSpan.FromMilliseconds(ModbusConnectionConfig.DEFAULT_CONNECT_TIMEOUT_MILLISECONDS)));
         Assert.That(config.RequestTimeout, Is.EqualTo(TimeSpan.FromMilliseconds(ModbusConnectionConfig.DEFAULT_REQUEST_TIMEOUT_MILLISECONDS)));
+        Assert.That(config.EnableAutoReconnect, Is.True);
+        Assert.That(config.AutoReconnectInitialDelay, Is.EqualTo(TimeSpan.FromMilliseconds(ModbusConnectionConfig.DEFAULT_AUTO_RECONNECT_INITIAL_DELAY_MILLISECONDS)));
+        Assert.That(config.AutoReconnectMaxDelay, Is.EqualTo(TimeSpan.FromMilliseconds(ModbusConnectionConfig.DEFAULT_AUTO_RECONNECT_MAX_DELAY_MILLISECONDS)));
+        Assert.That(config.AutoReconnectMaxAttempts, Is.EqualTo(ModbusConnectionConfig.DEFAULT_AUTO_RECONNECT_MAX_ATTEMPTS));
+    }
+
+    [Test]
+    public void AutoReconnect_Config_Validate_Reports_Invalid_Values()
+    {
+        var config = new ModbusConnectionConfig(
+            "conn-1",
+            "127.0.0.1",
+            new[] { new ModbusDeviceConfig("dev-1", 1) },
+            autoReconnectInitialDelay: TimeSpan.FromMilliseconds(10),
+            autoReconnectMaxDelay: TimeSpan.FromMilliseconds(5),
+            autoReconnectMaxAttempts: 0);
+
+        var text = string.Join(" ", config.Validate());
+
+        Assert.That(text, Does.Contain("AutoReconnectMaxDelay"));
+        Assert.That(text, Does.Contain("AutoReconnectMaxAttempts"));
     }
 
     [Test]

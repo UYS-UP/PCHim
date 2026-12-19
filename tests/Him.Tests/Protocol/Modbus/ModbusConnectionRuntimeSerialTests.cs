@@ -245,7 +245,8 @@ public class ModbusConnectionRuntimeSerialTests
                 new ModbusDeviceConfig("dev-2", 2)
             },
             requestTimeout: TimeSpan.FromSeconds(2),
-            enableWriteReadBack: enableWriteReadBack);
+            enableWriteReadBack: enableWriteReadBack,
+            enableAutoReconnect: false);
     }
 
     private static async Task<ModbusConnectionRuntime> ConnectAsync(FakeSerialTransport transport, ModbusConnectionConfig config)

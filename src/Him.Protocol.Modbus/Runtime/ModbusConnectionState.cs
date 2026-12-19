@@ -6,6 +6,7 @@ namespace Him.Protocol.Modbus
         Connecting = 1,
         Connected = 2,
         Disconnecting = 3,
-        Faulted = 4
+        Faulted = 4,
+        Reconnecting = 5
     }
 }
