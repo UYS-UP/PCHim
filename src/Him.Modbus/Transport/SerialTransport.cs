@@ -16,9 +16,8 @@ namespace Him.Modbus.Transport
 
         private readonly SerialPortConfig _config;
         private readonly ILogger<SerialTransport> _logger;
-        private readonly object _sync = new object();
         private SerialPort? _port;
-        private bool _disposed;
+        private int _disposed;
 
         public SerialTransport(SerialPortConfig config, ILogger<SerialTransport>? logger = null)
         {
@@ -37,31 +36,19 @@ namespace Him.Modbus.Transport
             _logger = logger ?? NullLogger<SerialTransport>.Instance;
         }
 
-        public bool IsOpen
-        {
-            get
-            {
-                lock (_sync)
-                {
-                    return _port != null;
-                }
-            }
-        }
+        public bool IsOpen => Volatile.Read(ref _port) != null;
 
         public Task OpenAsync(TimeSpan timeout, CancellationToken cancellationToken)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            lock (_sync)
+            if (Volatile.Read(ref _disposed) != 0)
             {
-                if (_disposed)
-                {
-                    throw new ObjectDisposedException(nameof(SerialTransport));
-                }
+                throw new ObjectDisposedException(nameof(SerialTransport));
+            }
 
-                if (_port != null)
-                {
-                    return Task.CompletedTask;
-                }
+            if (Volatile.Read(ref _port) != null)
+            {
+                return Task.CompletedTask;
             }
 
             var port = new SerialPort(
@@ -94,16 +81,23 @@ namespace Him.Modbus.Transport
                 port.DiscardInBuffer();
                 port.DiscardOutBuffer();
 
-                lock (_sync)
+                var previous = Interlocked.CompareExchange(ref _port, port, null);
+                if (previous != null)
                 {
-                    if (_disposed)
+                    port.Close();
+                    port.Dispose();
+                    return Task.CompletedTask;
+                }
+
+                if (Volatile.Read(ref _disposed) != 0)
+                {
+                    if (Interlocked.CompareExchange(ref _port, null, port) == port)
                     {
                         port.Close();
                         port.Dispose();
-                        throw new ObjectDisposedException(nameof(SerialTransport));
                     }
 
-                    _port = port;
+                    throw new ObjectDisposedException(nameof(SerialTransport));
                 }
 
                 _logger.LogInformation(
@@ -134,13 +128,7 @@ namespace Him.Modbus.Transport
 
         public Task CloseAsync()
         {
-            SerialPort? port;
-            lock (_sync)
-            {
-                port = _port;
-                _port = null;
-            }
-
+            var port = Interlocked.Exchange(ref _port, null);
             if (port == null)
             {
                 return Task.CompletedTask;
@@ -249,14 +237,9 @@ namespace Him.Modbus.Transport
 
         public async ValueTask DisposeAsync()
         {
-            lock (_sync)
+            if (Interlocked.Exchange(ref _disposed, 1) != 0)
             {
-                if (_disposed)
-                {
-                    return;
-                }
-
-                _disposed = true;
+                return;
             }
 
             await CloseAsync().ConfigureAwait(false);
@@ -264,20 +247,18 @@ namespace Him.Modbus.Transport
 
         private SerialPort GetPort()
         {
-            lock (_sync)
+            if (Volatile.Read(ref _disposed) != 0)
             {
-                if (_disposed)
-                {
-                    throw new ObjectDisposedException(nameof(SerialTransport));
-                }
-
-                if (_port == null)
-                {
-                    throw new InvalidOperationException("串口尚未打开。");
-                }
-
-                return _port;
+                throw new ObjectDisposedException(nameof(SerialTransport));
             }
+
+            var port = Volatile.Read(ref _port);
+            if (port == null)
+            {
+                throw new InvalidOperationException("串口尚未打开。");
+            }
+
+            return port;
         }
     }
 }

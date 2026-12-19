@@ -36,7 +36,6 @@ namespace Him.S7
 
     public sealed class S7DeviceRuntime
     {
-        private readonly object _updateLock = new object();
         private S7DeviceSnapshot _snapshot;
 
         internal S7DeviceRuntime(S7DeviceConfig config)
@@ -67,10 +66,8 @@ namespace Him.S7
 
         private void Update(S7DeviceStatus status, S7Error? error)
         {
-            lock (_updateLock)
-            {
-                _snapshot = new S7DeviceSnapshot(DeviceId, status, error, DateTime.UtcNow);
-            }
+            var snapshot = new S7DeviceSnapshot(DeviceId, status, error, DateTime.UtcNow);
+            Interlocked.Exchange(ref _snapshot, snapshot);
         }
     }
 

@@ -5,7 +5,6 @@ namespace Him.Modbus
 {
     public sealed class ModbusDeviceRuntime
     {
-        private readonly object _updateLock = new object();
         private ModbusDeviceSnapshot _snapshot;
 
         internal ModbusDeviceRuntime(ModbusDeviceConfig config)
@@ -40,10 +39,8 @@ namespace Him.Modbus
 
         private void Update(ModbusDeviceStatus status, ModbusError? error)
         {
-            lock (_updateLock)
-            {
-                _snapshot = new ModbusDeviceSnapshot(DeviceId, UnitId, status, error, DateTime.UtcNow);
-            }
+            var snapshot = new ModbusDeviceSnapshot(DeviceId, UnitId, status, error, DateTime.UtcNow);
+            Interlocked.Exchange(ref _snapshot, snapshot);
         }
     }
 }

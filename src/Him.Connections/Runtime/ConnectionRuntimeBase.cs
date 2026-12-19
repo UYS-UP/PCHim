@@ -31,7 +31,6 @@ namespace Him.Connections.Runtime
         private int _state = (int)ConnectionState.Disconnected;
         private long _epoch;
         private long _requestSequence;
-        private int _highPriorityStreak;
         private CancellationTokenSource? _loopCts;
         private Task? _loopTask;
         private bool _disposed;
@@ -185,7 +184,6 @@ namespace Him.Connections.Runtime
                     var epoch = ++_epoch;
                     var loopCts = new CancellationTokenSource();
                     _loopCts = loopCts;
-                    _highPriorityStreak = 0;
                     _state = (int)ConnectionState.Connected;
                     _loopTask = Task.Run(() => SuperviseAsync(epoch, loopCts.Token));
                 }
@@ -276,7 +274,7 @@ namespace Him.Connections.Runtime
             }
 
             var completion = new TaskCompletionSource<TResponse>(TaskCreationOptions.RunContinuationsAsynchronously);
-            long requestId;
+            var requestId = Interlocked.Increment(ref _requestSequence);
 
             lock (_sync)
             {
@@ -294,7 +292,6 @@ namespace Him.Connections.Runtime
                         $"连接 {_connectionId} 未连接。");
                 }
 
-                requestId = ++_requestSequence;
                 var message = new PendingMessage(
                     requestId,
                     _epoch,
@@ -378,6 +375,7 @@ namespace Him.Connections.Runtime
 
         private async Task<string?> RunMailboxLoopAsync(long epoch, CancellationToken loopToken)
         {
+            var highPriorityStreak = 0;
             try
             {
                 while (!loopToken.IsCancellationRequested)
@@ -386,7 +384,7 @@ namespace Him.Connections.Runtime
 
                     while (!loopToken.IsCancellationRequested)
                     {
-                        if (!TryDequeueMessage(out var message) || message == null)
+                        if (!TryDequeueMessage(ref highPriorityStreak, out var message) || message == null)
                         {
                             break;
                         }
@@ -411,23 +409,23 @@ namespace Him.Connections.Runtime
             return null;
         }
 
-        private bool TryDequeueMessage(out PendingMessage? message)
+        private bool TryDequeueMessage(ref int highPriorityStreak, out PendingMessage? message)
         {
-            if (_highPriorityStreak < MAX_CONSECUTIVE_HIGH_PRIORITY && _mailbox.TryReadHigh(out message))
+            if (highPriorityStreak < MAX_CONSECUTIVE_HIGH_PRIORITY && _mailbox.TryReadHigh(out message))
             {
-                _highPriorityStreak++;
+                highPriorityStreak++;
                 return true;
             }
 
             if (_mailbox.TryReadNormal(out message))
             {
-                _highPriorityStreak = 0;
+                highPriorityStreak = 0;
                 return true;
             }
 
             if (_mailbox.TryReadHigh(out message))
             {
-                _highPriorityStreak = 0;
+                highPriorityStreak = 0;
                 return true;
             }
 
@@ -561,7 +559,6 @@ namespace Him.Connections.Runtime
                     if (!loopToken.IsCancellationRequested && _state == (int)ConnectionState.Reconnecting)
                     {
                         newEpoch = ++_epoch;
-                        _highPriorityStreak = 0;
                         _state = (int)ConnectionState.Connected;
                         reconnected = true;
                     }

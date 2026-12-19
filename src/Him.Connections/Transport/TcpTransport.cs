@@ -13,11 +13,9 @@ namespace Him.Connections.Transport
         private readonly string _host;
         private readonly int _port;
         private readonly ILogger<TcpTransport> _logger;
-        private readonly object _sync = new object();
 
-        private TcpClient? _client;
-        private NetworkStream? _stream;
-        private bool _disposed;
+        private TransportState? _state;
+        private int _disposed;
 
         public TcpTransport(string host, int port, ILogger<TcpTransport>? logger = null)
         {
@@ -36,16 +34,7 @@ namespace Him.Connections.Transport
             _logger = logger ?? NullLogger<TcpTransport>.Instance;
         }
 
-        public bool IsOpen
-        {
-            get
-            {
-                lock (_sync)
-                {
-                    return _stream != null;
-                }
-            }
-        }
+        public bool IsOpen => Volatile.Read(ref _state) != null;
 
         public async Task OpenAsync(TimeSpan timeout, CancellationToken cancellationToken)
         {
@@ -55,17 +44,14 @@ namespace Him.Connections.Transport
             }
 
             cancellationToken.ThrowIfCancellationRequested();
-            lock (_sync)
+            if (Volatile.Read(ref _disposed) != 0)
             {
-                if (_disposed)
-                {
-                    throw new ObjectDisposedException(nameof(TcpTransport));
-                }
+                throw new ObjectDisposedException(nameof(TcpTransport));
+            }
 
-                if (_stream != null)
-                {
-                    return;
-                }
+            if (Volatile.Read(ref _state) != null)
+            {
+                return;
             }
 
             TcpClient? connectedClient = null;
@@ -136,15 +122,22 @@ namespace Him.Connections.Transport
                 }
 
                 var stream = connectedClient.GetStream();
-                lock (_sync)
+                var newState = new TransportState(connectedClient, stream);
+                var previous = Interlocked.CompareExchange(ref _state, newState, null);
+                if (previous != null)
                 {
-                    if (_disposed)
+                    newState.Dispose();
+                    return;
+                }
+
+                if (Volatile.Read(ref _disposed) != 0)
+                {
+                    if (Interlocked.CompareExchange(ref _state, null, newState) == newState)
                     {
-                        throw new ObjectDisposedException(nameof(TcpTransport));
+                        newState.Dispose();
                     }
 
-                    _client = connectedClient;
-                    _stream = stream;
+                    throw new ObjectDisposedException(nameof(TcpTransport));
                 }
 
                 _logger.LogInformation("TCP 已连接 {Host}:{Port}", _host, _port);
@@ -152,46 +145,24 @@ namespace Him.Connections.Transport
             catch (Exception ex)
             {
                 connectedClient?.Dispose();
-                _logger.LogWarning(ex, "TCP 连接失败 {Host}:{Port}", _host, _port);
+                if (!(ex is ObjectDisposedException && Volatile.Read(ref _disposed) != 0))
+                {
+                    _logger.LogWarning(ex, "TCP 连接失败 {Host}:{Port}", _host, _port);
+                }
+
                 throw;
             }
         }
 
         public Task CloseAsync()
         {
-            NetworkStream? stream;
-            TcpClient? client;
-            lock (_sync)
-            {
-                stream = _stream;
-                client = _client;
-                _stream = null;
-                _client = null;
-            }
-
-            if (stream == null && client == null)
+            var state = Interlocked.Exchange(ref _state, null);
+            if (state == null)
             {
                 return Task.CompletedTask;
             }
 
-            try
-            {
-                stream?.Dispose();
-            }
-            catch
-            {
-                // 关闭阶段忽略底层释放异常
-            }
-
-            try
-            {
-                client?.Dispose();
-            }
-            catch
-            {
-                // 关闭阶段忽略底层释放异常
-            }
-
+            state.Dispose();
             _logger.LogInformation("TCP 已断开 {Host}:{Port}", _host, _port);
             return Task.CompletedTask;
         }
@@ -215,9 +186,9 @@ namespace Him.Connections.Transport
 
         public async ValueTask DisposeAsync()
         {
-            lock (_sync)
+            if (Interlocked.Exchange(ref _disposed, 1) != 0)
             {
-                _disposed = true;
+                return;
             }
 
             await CloseAsync().ConfigureAwait(false);
@@ -244,19 +215,49 @@ namespace Him.Connections.Transport
 
         private NetworkStream GetStream()
         {
-            lock (_sync)
+            if (Volatile.Read(ref _disposed) != 0)
             {
-                if (_disposed)
+                throw new ObjectDisposedException(nameof(TcpTransport));
+            }
+
+            var state = Volatile.Read(ref _state);
+            if (state == null)
+            {
+                throw new InvalidOperationException("TCP 传输尚未连接。");
+            }
+
+            return state.Stream;
+        }
+
+        private sealed class TransportState
+        {
+            public TransportState(TcpClient client, NetworkStream stream)
+            {
+                Client = client;
+                Stream = stream;
+            }
+
+            public TcpClient Client { get; }
+
+            public NetworkStream Stream { get; }
+
+            public void Dispose()
+            {
+                try
                 {
-                    throw new ObjectDisposedException(nameof(TcpTransport));
+                    Stream.Dispose();
+                }
+                catch
+                {
                 }
 
-                if (_stream == null)
+                try
                 {
-                    throw new InvalidOperationException("TCP 传输尚未连接。");
+                    Client.Dispose();
                 }
-
-                return _stream;
+                catch
+                {
+                }
             }
         }
     }
