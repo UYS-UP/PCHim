@@ -8,8 +8,10 @@ Him.Core
 
 Him.Protocol.Modbus
   ├─ Configuration
-  │   ├─ ModbusConnectionConfig：连接参数、超时、队列容量、写后回读开关
-  │   └─ ModbusDeviceConfig：DeviceId、UnitId
+  │   ├─ ModbusConnectionConfig：连接参数（TCP/串口）、超时、队列容量、写后回读开关、FrameMode
+  │   ├─ ModbusDeviceConfig：DeviceId、UnitId
+  │   ├─ SerialPortConfig：串口参数、RtsEnable、读写切片/帧静默/残帧超时
+  │   └─ ModbusFrameMode：Tcp / Rtu / Ascii
   ├─ Results
   │   ├─ ModbusErrorCategory（一级错误分类）
   │   ├─ ModbusConnectionError / ModbusDeviceError / ModbusRequestError / ModbusVerificationError（二级错误码）
@@ -18,11 +20,16 @@ Him.Protocol.Modbus
   │   ├─ ModbusDeviceManager：保存连接上的设备运行时快照
   │   └─ ModbusDeviceRuntime / ModbusDeviceSnapshot / ModbusDeviceStatus
   ├─ Transport
-  │   ├─ ITransport：Open/Close/Read/Write 抽象
-  │   └─ TcpTransport：TCP 连接实现
+  │   ├─ ITransport：Open/Close/DiscardInput/Read/Write 抽象
+  │   ├─ TcpTransport：TCP 连接实现
+  │   └─ SerialTransport：同步 SerialPort 实现
   ├─ Protocol
-  │   ├─ ModbusRequest
-  │   └─ ModbusTcpCodec：MBAP/PDU 编解码、响应校验、写后回读验证
+  │   ├─ ModbusRequest / ModbusPduCodec：PDU 构造、响应校验、写后回读验证
+  │   ├─ ModbusTcpCodec / ModbusTcpFrameCodec：MBAP 帧收发
+  │   ├─ ModbusRtuFrameCodec：RTU 帧、CRC16、长度/静默判帧
+  │   ├─ ModbusAsciiFrameCodec：ASCII 帧、LRC、定界符判帧
+  │   ├─ ModbusSerialFrameCodecBase / SerialFrameBuffer：串口分包粘包与残帧超时
+  │   └─ ModbusSerialChecksum：CRC16 / LRC
   └─ Runtime
       ├─ PriorityMailbox：高/普通两条有界队列 + 唤醒通道
       ├─ MailboxMessage
@@ -35,8 +42,9 @@ Him.Protocol.Modbus
 
 - `ModbusConnectionRuntime` 持有 `PriorityMailbox`、`ITransport`、`ModbusDeviceManager`、pending 表和连接 epoch。
 - `ModbusDeviceRuntime` 只保存逻辑设备身份 `DeviceId`、协议地址 `UnitId` 以及运行时状态快照，不持有 Socket，也不负责连接。
-- 只有 `ModbusConnectionRuntime` 内部的 `HandleAsync` 循环操作 `ITransport`；UI 线程、采集线程都通过公开的 `Read*Async / Write*Async` 进入邮箱。
+- 只有 `ModbusConnectionRuntime` 内部的 `HandleAsync` 循环通过 `IModbusFrameCodec` 操作 `ITransport`；UI 线程、采集线程都通过公开的 `Read*Async / Write*Async` 进入邮箱。
 - `UnitId` 是 Modbus 协议地址，`DeviceId` 是逻辑身份，两者独立。
+- 帧模式由 `ModbusConnectionConfig.FrameMode` 决定运行时使用 TCP、RTU 还是 ASCII 帧编解码器；PDU 构造、校验和写后回读逻辑由三种模式共享 `ModbusPduCodec`。
 
 ## 3. 线程模型
 
@@ -106,10 +114,28 @@ Him.Protocol.Modbus
 
 ## 7. 传输与协议
 
-- `ITransport` 负责字节级打开、关闭、读、写；`TcpTransport` 支持超时、取消和重新打开。
-- `ModbusTcpCodec` 负责 MBAP 封装、PDU 构造、响应形状校验、返回功能码与事务号匹配。
-- 响应校验：协议 ID 必须为 0，事务号、UnitId 必须匹配请求，MBAP 长度范围 3-254，正常响应按功能码校验长度和回显，异常响应映射为设备级错误。
-- 当前仅实现 Modbus TCP，串口 RTU 可在后续实现自己的 `ITransport` 和编解码器。
+### TCP
+
+- `TcpTransport` 负责 TCP 打开、关闭、读、写，支持连接超时、取消和重新打开。
+- `ModbusTcpFrameCodec` 负责 MBAP 封装与响应校验：协议 ID 必须为 0，事务号、UnitId 必须匹配请求，MBAP 长度范围 3-254，正常响应按功能码校验长度和回显，异常响应映射为设备级错误。
+
+### 串口传输
+
+- `SerialTransport` 只使用同步 `SerialPort` API（`Open / Read / Write / Close / DiscardInBuffer`），不使用 `SerialPort.BaseStream` 异步读写，避免异步取消和超时不可控的问题。
+- 配置项 `SerialPortConfig`：`PortName / BaudRate / Parity / DataBits / StopBits / Handshake / RtsEnable`，以及：
+  - `ReadSliceTimeout`：同步读单次阻塞切片，结束后检查取消/残帧超时；
+  - `InterFrameSilenceTimeout`：RTU 未知长度帧的静默判帧间隔；
+  - `ResidualFrameTimeout`：残帧在接收缓冲区中的最大停留时间（同时限制首字节年龄和最后字节静默时间）。
+- RTS：默认 `RtsEnable=false`，可配置开启/关闭；使用 `Handshake.RequestToSend` 或 `RequestToSendXOnXOff` 时由驱动控制 RTS，配置校验禁止同时 `RtsEnable=true`。
+- 每次请求发送前调用 `DiscardInputAsync` 清理 OS 输入缓冲，帧编解码器同时清空本地接收缓冲，避免上次异常残留影响下一次请求。
+- 关闭串口时先取消循环 Token，再同步关闭串口，短读切片保证阻塞读能快速退出。
+
+### RTU / ASCII 帧处理
+
+- RTU：`UnitId + PDU + CRC16(低字节在前)`；响应按功能码计算期望长度，异常响应固定 5 字节，读响应由 byteCount 推导，写响应固定 8 字节；无法识别的功能码在静默间隔后按完整缓冲帧校验，CRC 失败为协议错误。
+- ASCII：`:` + 十六进制(UnitId + PDU + LRC) + `\r\n`；非法字符、长度、LRC 失败均为协议错误。
+- 粘包/分包：`SerialFrameBuffer` 持续累积多次读取的字节，完整帧提取后处理；响应帧后额外粘附的字节在单在途模型下丢弃，防止污染下次请求。
+- 残帧清理：`ModbusSerialFrameCodecBase` 在每轮读取/解析前检查首字节年龄与最后字节静默时间，超过 `ResidualFrameTimeout` 时清空缓冲区并返回 `Connection/Timeout`（消息注明残帧超时），运行时进入 Faulted。
 
 ## 8. 当前限制
 
@@ -118,3 +144,4 @@ Him.Protocol.Modbus
 - 无连接管理器，连接 ID 的跨连接唯一性待 JSON 配置阶段校验。
 - 未实现句柄/租约、点位缓存和采集调度器。
 - 无配置文件加载，当前配置由代码硬编码创建。
+- 串口 RTS 目前通过 `SerialPortConfig.RtsEnable` 在打开时设置，未提供运行时动态切换接口。

@@ -24,6 +24,7 @@ namespace Him.Protocol.Modbus
         private readonly ITransport _transport;
         private readonly ILogger<ModbusConnectionRuntime> _logger;
         private readonly PriorityMailbox _mailbox;
+        private readonly IModbusFrameCodec _frameCodec;
         private readonly ConcurrentDictionary<long, MailboxMessage> _pending = new ConcurrentDictionary<long, MailboxMessage>();
         private readonly SemaphoreSlim _lifecycleLock = new SemaphoreSlim(1, 1);
         private readonly object _sync = new object();
@@ -31,7 +32,6 @@ namespace Him.Protocol.Modbus
         private int _state = (int)ModbusConnectionState.Disconnected;
         private long _epoch;
         private long _requestSequence;
-        private ushort _transactionId;
         private int _highPriorityStreak;
         private CancellationTokenSource? _loopCts;
         private Task? _loopTask;
@@ -63,6 +63,7 @@ namespace Him.Protocol.Modbus
             _logger = logger ?? NullLogger<ModbusConnectionRuntime>.Instance;
             DeviceManager = new ModbusDeviceManager(config.Devices);
             _mailbox = new PriorityMailbox(config.HighPriorityQueueCapacity, config.NormalPriorityQueueCapacity);
+            _frameCodec = CreateFrameCodec(config);
         }
 
         public string ConnectionId => _config.ConnectionId;
@@ -256,7 +257,7 @@ namespace Him.Protocol.Modbus
             }
 
             var request = new ModbusRequest(
-                ModbusTcpCodec.BuildReadRequestPdu(ModbusTcpCodec.FUNCTION_READ_COILS, startAddress, quantity));
+                ModbusPduCodec.BuildReadRequestPdu(ModbusPduCodec.FUNCTION_READ_COILS, startAddress, quantity));
             var raw = await ExecuteRawAsync(device, request, MailboxPriority.Normal, cancellationToken).ConfigureAwait(false);
             return ParseBitsResult(device, raw, quantity, "读取线圈响应解析失败。");
         }
@@ -279,7 +280,7 @@ namespace Him.Protocol.Modbus
             }
 
             var request = new ModbusRequest(
-                ModbusTcpCodec.BuildReadRequestPdu(ModbusTcpCodec.FUNCTION_READ_DISCRETE_INPUTS, startAddress, quantity));
+                ModbusPduCodec.BuildReadRequestPdu(ModbusPduCodec.FUNCTION_READ_DISCRETE_INPUTS, startAddress, quantity));
             var raw = await ExecuteRawAsync(device, request, MailboxPriority.Normal, cancellationToken).ConfigureAwait(false);
             return ParseBitsResult(device, raw, quantity, "读取离散输入响应解析失败。");
         }
@@ -302,7 +303,7 @@ namespace Him.Protocol.Modbus
             }
 
             var request = new ModbusRequest(
-                ModbusTcpCodec.BuildReadRequestPdu(ModbusTcpCodec.FUNCTION_READ_HOLDING_REGISTERS, startAddress, quantity));
+                ModbusPduCodec.BuildReadRequestPdu(ModbusPduCodec.FUNCTION_READ_HOLDING_REGISTERS, startAddress, quantity));
             var raw = await ExecuteRawAsync(device, request, MailboxPriority.Normal, cancellationToken).ConfigureAwait(false);
             return ParseRegistersResult(device, raw, quantity, "读取保持寄存器响应解析失败。");
         }
@@ -325,7 +326,7 @@ namespace Him.Protocol.Modbus
             }
 
             var request = new ModbusRequest(
-                ModbusTcpCodec.BuildReadRequestPdu(ModbusTcpCodec.FUNCTION_READ_INPUT_REGISTERS, startAddress, quantity));
+                ModbusPduCodec.BuildReadRequestPdu(ModbusPduCodec.FUNCTION_READ_INPUT_REGISTERS, startAddress, quantity));
             var raw = await ExecuteRawAsync(device, request, MailboxPriority.Normal, cancellationToken).ConfigureAwait(false);
             return ParseRegistersResult(device, raw, quantity, "读取输入寄存器响应解析失败。");
         }
@@ -341,7 +342,7 @@ namespace Him.Protocol.Modbus
                 return ModbusResult.Fail(DeviceNotFoundError(deviceId));
             }
 
-            var request = new ModbusRequest(ModbusTcpCodec.BuildWriteSingleCoilPdu(address, value));
+            var request = new ModbusRequest(ModbusPduCodec.BuildWriteSingleCoilPdu(address, value));
             var raw = await ExecuteRawAsync(device, request, MailboxPriority.High, cancellationToken).ConfigureAwait(false);
             return raw.IsSuccess ? ModbusResult.Ok() : ModbusResult.Fail(raw.Error);
         }
@@ -357,7 +358,7 @@ namespace Him.Protocol.Modbus
                 return ModbusResult.Fail(DeviceNotFoundError(deviceId));
             }
 
-            var request = new ModbusRequest(ModbusTcpCodec.BuildWriteSingleRegisterPdu(address, value));
+            var request = new ModbusRequest(ModbusPduCodec.BuildWriteSingleRegisterPdu(address, value));
             var raw = await ExecuteRawAsync(device, request, MailboxPriority.High, cancellationToken).ConfigureAwait(false);
             return raw.IsSuccess ? ModbusResult.Ok() : ModbusResult.Fail(raw.Error);
         }
@@ -384,7 +385,7 @@ namespace Him.Protocol.Modbus
                 return ModbusResult.Fail(DeviceNotFoundError(deviceId));
             }
 
-            var request = new ModbusRequest(ModbusTcpCodec.BuildWriteMultipleCoilsPdu(startAddress, values));
+            var request = new ModbusRequest(ModbusPduCodec.BuildWriteMultipleCoilsPdu(startAddress, values));
             var raw = await ExecuteRawAsync(device, request, MailboxPriority.High, cancellationToken).ConfigureAwait(false);
             return raw.IsSuccess ? ModbusResult.Ok() : ModbusResult.Fail(raw.Error);
         }
@@ -411,7 +412,7 @@ namespace Him.Protocol.Modbus
                 return ModbusResult.Fail(DeviceNotFoundError(deviceId));
             }
 
-            var request = new ModbusRequest(ModbusTcpCodec.BuildWriteMultipleRegistersPdu(startAddress, values));
+            var request = new ModbusRequest(ModbusPduCodec.BuildWriteMultipleRegistersPdu(startAddress, values));
             var raw = await ExecuteRawAsync(device, request, MailboxPriority.High, cancellationToken).ConfigureAwait(false);
             return raw.IsSuccess ? ModbusResult.Ok() : ModbusResult.Fail(raw.Error);
         }
@@ -617,7 +618,12 @@ namespace Him.Protocol.Modbus
             var exchangeToken = exchangeCts.Token;
             var isWrite = message.Request.IsWrite;
 
-            var writeResult = await ExchangeFrameAsync(message.Device.UnitId, message.Request, loopToken, exchangeToken)
+            var writeResult = await _frameCodec.ExchangeAsync(
+                    _transport,
+                    message.Device.UnitId,
+                    message.Request,
+                    loopToken,
+                    exchangeToken)
                 .ConfigureAwait(false);
 
             if (loopToken.IsCancellationRequested || writeResult.Status == FrameExchangeStatus.LoopCancelled)
@@ -653,9 +659,14 @@ namespace Him.Protocol.Modbus
                 return null;
             }
 
-            var readBackPdu = ModbusTcpCodec.BuildReadBackRequestPdu(message.Request.Pdu);
+            var readBackPdu = ModbusPduCodec.BuildReadBackRequestPdu(message.Request.Pdu);
             var readBackRequest = new ModbusRequest(readBackPdu);
-            var readBackResult = await ExchangeFrameAsync(message.Device.UnitId, readBackRequest, loopToken, exchangeToken)
+            var readBackResult = await _frameCodec.ExchangeAsync(
+                    _transport,
+                    message.Device.UnitId,
+                    readBackRequest,
+                    loopToken,
+                    exchangeToken)
                 .ConfigureAwait(false);
 
             if (loopToken.IsCancellationRequested || readBackResult.Status == FrameExchangeStatus.LoopCancelled)
@@ -679,7 +690,7 @@ namespace Him.Protocol.Modbus
                 return error;
             }
 
-            var verify = ModbusTcpCodec.VerifyReadBack(message.Request.Pdu, readBackResult.ResponsePdu!, out var verifyMessage);
+            var verify = ModbusPduCodec.VerifyReadBack(message.Request.Pdu, readBackResult.ResponsePdu!, out var verifyMessage);
             if (verify == WriteReadBackResult.Matched)
             {
                 TryComplete(message.RequestId, ModbusResult<byte[]>.Ok(writeResult.ResponsePdu!));
@@ -700,135 +711,6 @@ namespace Him.Protocol.Modbus
                 $"设备={message.Device.DeviceId} 写操作已确认，写后回读响应无法解析: {verifyMessage}");
             TryComplete(message.RequestId, ModbusResult<byte[]>.Fail(invalidError));
             return invalidError;
-        }
-
-        private async Task<FrameExchangeResult> ExchangeFrameAsync(
-            byte unitId,
-            ModbusRequest request,
-            CancellationToken loopToken,
-            CancellationToken exchangeToken)
-        {
-            _transactionId = unchecked((ushort)(_transactionId + 1));
-            var transactionId = _transactionId;
-            var adu = ModbusTcpCodec.BuildRequestAdu(transactionId, unitId, request.Pdu);
-
-            try
-            {
-                await _transport.WriteAsync(adu, exchangeToken).ConfigureAwait(false);
-            }
-            catch (OperationCanceledException) when (loopToken.IsCancellationRequested)
-            {
-                return FrameExchangeResult.LoopCancelled();
-            }
-            catch (OperationCanceledException) when (exchangeToken.IsCancellationRequested)
-            {
-                return FrameExchangeResult.Failure(FrameExchangeStatus.Timeout, false, "发送请求超时。");
-            }
-            catch (Exception ex)
-            {
-                if (loopToken.IsCancellationRequested)
-                {
-                    return FrameExchangeResult.LoopCancelled();
-                }
-
-                return FrameExchangeResult.Failure(FrameExchangeStatus.SendFailed, false, $"发送请求失败: {ex.Message}");
-            }
-
-            var header = new byte[ModbusTcpCodec.MBAP_HEADER_LENGTH];
-            var headerRead = await ReadExactAsync(header, loopToken, exchangeToken).ConfigureAwait(false);
-            if (headerRead.Status != FrameExchangeStatus.Success)
-            {
-                return FrameExchangeResult.Failure(headerRead.Status, true, headerRead.Message);
-            }
-
-            var responseTransactionId = ModbusTcpCodec.ReadUInt16BigEndian(header, 0);
-            var protocolId = ModbusTcpCodec.ReadUInt16BigEndian(header, 2);
-            var length = ModbusTcpCodec.ReadUInt16BigEndian(header, 4);
-            var responseUnitId = header[6];
-
-            if (protocolId != 0 ||
-                responseTransactionId != transactionId ||
-                responseUnitId != unitId ||
-                length < ModbusTcpCodec.MIN_MBAP_LENGTH_FIELD ||
-                length > ModbusTcpCodec.MAX_MBAP_LENGTH_FIELD)
-            {
-                return FrameExchangeResult.Failure(FrameExchangeStatus.ProtocolViolation, true, "响应 MBAP 头无效。");
-            }
-
-            var pdu = new byte[length - 1];
-            var pduRead = await ReadExactAsync(pdu, loopToken, exchangeToken).ConfigureAwait(false);
-            if (pduRead.Status != FrameExchangeStatus.Success)
-            {
-                return FrameExchangeResult.Failure(pduRead.Status, true, pduRead.Message);
-            }
-
-            if (pdu[0] == (byte)(request.FunctionCode | 0x80))
-            {
-                if (pdu.Length != 2)
-                {
-                    return FrameExchangeResult.Failure(FrameExchangeStatus.ProtocolViolation, true, "Modbus 异常响应长度无效。");
-                }
-
-                var deviceError = ModbusTcpCodec.MapDeviceException(pdu[1]);
-                return FrameExchangeResult.FromDeviceException(
-                    deviceError,
-                    $"Modbus 异常码=0x{pdu[1]:X2} ({deviceError})。");
-            }
-
-            if (pdu[0] != request.FunctionCode)
-            {
-                return FrameExchangeResult.Failure(FrameExchangeStatus.ProtocolViolation, true, "响应功能码与请求不匹配。");
-            }
-
-            if (!ModbusTcpCodec.ValidateNormalResponse(request.Pdu, pdu))
-            {
-                return FrameExchangeResult.Failure(FrameExchangeStatus.ProtocolViolation, true, "响应 PDU 校验失败。");
-            }
-
-            return FrameExchangeResult.Succeeded(pdu);
-        }
-
-        private async Task<ReadExactResult> ReadExactAsync(
-            byte[] buffer,
-            CancellationToken loopToken,
-            CancellationToken exchangeToken)
-        {
-            var offset = 0;
-            while (offset < buffer.Length)
-            {
-                int read;
-                try
-                {
-                    read = await _transport.ReadAsync(buffer.AsMemory(offset, buffer.Length - offset), exchangeToken)
-                        .ConfigureAwait(false);
-                }
-                catch (OperationCanceledException) when (loopToken.IsCancellationRequested)
-                {
-                    return ReadExactResult.Cancelled();
-                }
-                catch (OperationCanceledException) when (exchangeToken.IsCancellationRequested)
-                {
-                    return ReadExactResult.Timeout();
-                }
-                catch (Exception ex)
-                {
-                    if (loopToken.IsCancellationRequested)
-                    {
-                        return ReadExactResult.Cancelled();
-                    }
-
-                    return ReadExactResult.ReceiveFailed($"读取响应失败: {ex.Message}");
-                }
-
-                if (read <= 0)
-                {
-                    return ReadExactResult.ReceiveFailed("连接被对端关闭。");
-                }
-
-                offset += read;
-            }
-
-            return ReadExactResult.Ok();
         }
 
         private async Task FaultConnectionAsync(ModbusError faultError)
@@ -948,7 +830,7 @@ namespace Him.Protocol.Modbus
                 return ModbusResult<bool[]>.Fail(raw.Error);
             }
 
-            if (!ModbusTcpCodec.TryParseBits(raw.Value, quantity, out var values))
+            if (!ModbusPduCodec.TryParseBits(raw.Value, quantity, out var values))
             {
                 var error = ModbusError.Connection(ModbusConnectionError.ProtocolViolation, errorMessage);
                 device.ReportFailure(error);
@@ -969,7 +851,7 @@ namespace Him.Protocol.Modbus
                 return ModbusResult<ushort[]>.Fail(raw.Error);
             }
 
-            if (!ModbusTcpCodec.TryParseRegisters(raw.Value, quantity, out var values))
+            if (!ModbusPduCodec.TryParseRegisters(raw.Value, quantity, out var values))
             {
                 var error = ModbusError.Connection(ModbusConnectionError.ProtocolViolation, errorMessage);
                 device.ReportFailure(error);
@@ -1073,7 +955,7 @@ namespace Him.Protocol.Modbus
             switch (result.Status)
             {
                 case FrameExchangeStatus.Timeout:
-                    return ModbusError.Connection(ModbusConnectionError.Timeout, $"设备={deviceId} 读请求超时。");
+                    return ModbusError.Connection(ModbusConnectionError.Timeout, $"设备={deviceId} 读请求超时: {result.Message}");
                 case FrameExchangeStatus.SendFailed:
                     return ModbusError.Connection(ModbusConnectionError.SendFailed, $"设备={deviceId} 读请求发送失败: {result.Message}");
                 case FrameExchangeStatus.ProtocolViolation:
@@ -1105,94 +987,18 @@ namespace Him.Protocol.Modbus
             return TimeSpan.FromSeconds((double)remainingTicks / Stopwatch.Frequency);
         }
 
-        private enum FrameExchangeStatus : byte
+        private static IModbusFrameCodec CreateFrameCodec(ModbusConnectionConfig config)
         {
-            Success = 0,
-            DeviceException = 1,
-            SendFailed = 2,
-            ReceiveFailed = 3,
-            Timeout = 4,
-            ProtocolViolation = 5,
-            LoopCancelled = 6
-        }
-
-        private readonly struct FrameExchangeResult
-        {
-            private FrameExchangeResult(
-                FrameExchangeStatus status,
-                byte[]? responsePdu,
-                ModbusDeviceError deviceError,
-                bool sent,
-                string message)
+            switch (config.FrameMode)
             {
-                Status = status;
-                ResponsePdu = responsePdu;
-                DeviceError = deviceError;
-                Sent = sent;
-                Message = message;
-            }
-
-            public FrameExchangeStatus Status { get; }
-
-            public byte[]? ResponsePdu { get; }
-
-            public ModbusDeviceError DeviceError { get; }
-
-            public bool Sent { get; }
-
-            public string Message { get; }
-
-            public static FrameExchangeResult Succeeded(byte[] responsePdu)
-            {
-                return new FrameExchangeResult(FrameExchangeStatus.Success, responsePdu, ModbusDeviceError.None, true, string.Empty);
-            }
-
-            public static FrameExchangeResult FromDeviceException(ModbusDeviceError deviceError, string message)
-            {
-                return new FrameExchangeResult(FrameExchangeStatus.DeviceException, null, deviceError, true, message);
-            }
-
-            public static FrameExchangeResult LoopCancelled()
-            {
-                return new FrameExchangeResult(FrameExchangeStatus.LoopCancelled, null, ModbusDeviceError.None, false, "连接已取消。");
-            }
-
-            public static FrameExchangeResult Failure(FrameExchangeStatus status, bool sent, string message)
-            {
-                return new FrameExchangeResult(status, null, ModbusDeviceError.None, sent, message);
-            }
-        }
-
-        private readonly struct ReadExactResult
-        {
-            private ReadExactResult(FrameExchangeStatus status, string message)
-            {
-                Status = status;
-                Message = message;
-            }
-
-            public FrameExchangeStatus Status { get; }
-
-            public string Message { get; }
-
-            public static ReadExactResult Ok()
-            {
-                return new ReadExactResult(FrameExchangeStatus.Success, string.Empty);
-            }
-
-            public static ReadExactResult Timeout()
-            {
-                return new ReadExactResult(FrameExchangeStatus.Timeout, "等待响应超时。");
-            }
-
-            public static ReadExactResult Cancelled()
-            {
-                return new ReadExactResult(FrameExchangeStatus.LoopCancelled, "连接已取消。");
-            }
-
-            public static ReadExactResult ReceiveFailed(string message)
-            {
-                return new ReadExactResult(FrameExchangeStatus.ReceiveFailed, message);
+                case ModbusFrameMode.Tcp:
+                    return new ModbusTcpFrameCodec();
+                case ModbusFrameMode.Rtu:
+                    return new ModbusRtuFrameCodec(config.SerialPort!);
+                case ModbusFrameMode.Ascii:
+                    return new ModbusAsciiFrameCodec(config.SerialPort!);
+                default:
+                    throw new ArgumentOutOfRangeException(nameof(config), "不支持的帧模式。");
             }
         }
     }

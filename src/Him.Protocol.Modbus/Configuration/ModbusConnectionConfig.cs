@@ -22,13 +22,66 @@ namespace Him.Protocol.Modbus
             int highPriorityQueueCapacity = DEFAULT_HIGH_PRIORITY_QUEUE_CAPACITY,
             int normalPriorityQueueCapacity = DEFAULT_NORMAL_PRIORITY_QUEUE_CAPACITY,
             bool enableWriteReadBack = DEFAULT_ENABLE_WRITE_READ_BACK)
+            : this(
+                connectionId,
+                host,
+                port,
+                null,
+                ModbusFrameMode.Tcp,
+                devices,
+                connectTimeout,
+                requestTimeout,
+                highPriorityQueueCapacity,
+                normalPriorityQueueCapacity,
+                enableWriteReadBack)
+        {
+        }
+
+        public ModbusConnectionConfig(
+            string connectionId,
+            SerialPortConfig serialPort,
+            ModbusFrameMode frameMode,
+            IReadOnlyList<ModbusDeviceConfig>? devices,
+            TimeSpan? requestTimeout = null,
+            int highPriorityQueueCapacity = DEFAULT_HIGH_PRIORITY_QUEUE_CAPACITY,
+            int normalPriorityQueueCapacity = DEFAULT_NORMAL_PRIORITY_QUEUE_CAPACITY,
+            bool enableWriteReadBack = DEFAULT_ENABLE_WRITE_READ_BACK)
+            : this(
+                connectionId,
+                string.Empty,
+                0,
+                serialPort,
+                frameMode,
+                devices,
+                null,
+                requestTimeout,
+                highPriorityQueueCapacity,
+                normalPriorityQueueCapacity,
+                enableWriteReadBack)
+        {
+        }
+
+        private ModbusConnectionConfig(
+            string connectionId,
+            string host,
+            int port,
+            SerialPortConfig? serialPort,
+            ModbusFrameMode frameMode,
+            IReadOnlyList<ModbusDeviceConfig>? devices,
+            TimeSpan? connectTimeout,
+            TimeSpan? requestTimeout,
+            int highPriorityQueueCapacity,
+            int normalPriorityQueueCapacity,
+            bool enableWriteReadBack)
         {
             ConnectionId = connectionId;
             Host = host;
+            Port = port;
+            SerialPort = serialPort;
+            FrameMode = frameMode;
             Devices = devices == null
                 ? Array.Empty<ModbusDeviceConfig>()
                 : new List<ModbusDeviceConfig>(devices).AsReadOnly();
-            Port = port;
             ConnectTimeout = connectTimeout ?? TimeSpan.FromMilliseconds(DEFAULT_CONNECT_TIMEOUT_MILLISECONDS);
             RequestTimeout = requestTimeout ?? TimeSpan.FromMilliseconds(DEFAULT_REQUEST_TIMEOUT_MILLISECONDS);
             HighPriorityQueueCapacity = highPriorityQueueCapacity;
@@ -41,6 +94,10 @@ namespace Him.Protocol.Modbus
         public string Host { get; }
 
         public int Port { get; }
+
+        public SerialPortConfig? SerialPort { get; }
+
+        public ModbusFrameMode FrameMode { get; }
 
         public TimeSpan ConnectTimeout { get; }
 
@@ -63,14 +120,38 @@ namespace Him.Protocol.Modbus
                 errors.Add("ConnectionId 不能为空。");
             }
 
-            if (string.IsNullOrWhiteSpace(Host))
+            switch (FrameMode)
             {
-                errors.Add($"ConnectionId={ConnectionId} 的 Host 不能为空。");
-            }
+                case ModbusFrameMode.Tcp:
+                    if (string.IsNullOrWhiteSpace(Host))
+                    {
+                        errors.Add($"ConnectionId={ConnectionId} 的 Host 不能为空。");
+                    }
 
-            if (Port < 1 || Port > 65535)
-            {
-                errors.Add($"ConnectionId={ConnectionId} 的 Port={Port} 超出范围 1-65535。");
+                    if (Port < 1 || Port > 65535)
+                    {
+                        errors.Add($"ConnectionId={ConnectionId} 的 Port={Port} 超出范围 1-65535。");
+                    }
+
+                    break;
+                case ModbusFrameMode.Rtu:
+                case ModbusFrameMode.Ascii:
+                    if (SerialPort == null)
+                    {
+                        errors.Add($"ConnectionId={ConnectionId} 的串口配置不能为空。");
+                    }
+                    else
+                    {
+                        foreach (var error in SerialPort.Validate())
+                        {
+                            errors.Add($"ConnectionId={ConnectionId} {error}");
+                        }
+                    }
+
+                    break;
+                default:
+                    errors.Add($"ConnectionId={ConnectionId} 的 FrameMode={FrameMode} 无效。");
+                    break;
             }
 
             if (ConnectTimeout <= TimeSpan.Zero)

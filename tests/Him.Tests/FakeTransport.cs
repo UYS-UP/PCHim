@@ -13,6 +13,11 @@ internal sealed class FakeModbusRequest
         Pdu = pdu;
     }
 
+    public FakeModbusRequest(byte unitId, byte[] pdu)
+        : this(0, unitId, pdu)
+    {
+    }
+
     public ushort TransactionId { get; }
 
     public byte UnitId { get; }
@@ -137,6 +142,11 @@ internal sealed class FakeTransport : ITransport
 
         state.ClosedCts.Cancel();
         state.Responses.Writer.TryComplete(new IOException("传输已关闭。"));
+        return Task.CompletedTask;
+    }
+
+    public Task DiscardInputAsync()
+    {
         return Task.CompletedTask;
     }
 

@@ -196,6 +196,11 @@ namespace Him.Protocol.Modbus.Transport
             return Task.CompletedTask;
         }
 
+        public Task DiscardInputAsync()
+        {
+            return Task.CompletedTask;
+        }
+
         public async Task WriteAsync(ReadOnlyMemory<byte> buffer, CancellationToken cancellationToken)
         {
             var stream = GetStream();

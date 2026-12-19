@@ -1,3 +1,4 @@
+using System.IO.Ports;
 using System.Net;
 using Him.Protocol.Modbus;
 using Him.Protocol.Modbus.Transport;
@@ -93,6 +94,8 @@ internal static class Program
                 !afterDisconnect.IsSuccess && afterDisconnect.Error.ConnectionError == ModbusConnectionError.NotConnected,
                 "断线后请求应返回 NotConnected。");
 
+            await RunSerialTestsAsync(loggerFactory);
+
             Console.WriteLine("ConsoleTests 全部通过。");
             return 0;
         }
@@ -101,6 +104,84 @@ internal static class Program
             Console.Error.WriteLine("ConsoleTests 失败: " + ex);
             return 1;
         }
+    }
+
+    private static async Task RunSerialTestsAsync(ILoggerFactory loggerFactory)
+    {
+        var ports = SerialPort.GetPortNames();
+        if (!ports.Contains("COM10") || !ports.Contains("COM11"))
+        {
+            Console.WriteLine("未检测到 COM10/COM11 虚拟串口对，跳过串口 ConsoleTests。");
+            return;
+        }
+
+        await RunSerialModeAsync(loggerFactory, ModbusFrameMode.Rtu, rtsEnable: true);
+        await RunSerialModeAsync(loggerFactory, ModbusFrameMode.Ascii, rtsEnable: false);
+    }
+
+    private static async Task RunSerialModeAsync(ILoggerFactory loggerFactory, ModbusFrameMode mode, bool rtsEnable)
+    {
+        var serialConfig = new SerialPortConfig(
+            "COM10",
+            baudRate: 9600,
+            parity: Parity.None,
+            dataBits: 8,
+            stopBits: StopBits.One,
+            handshake: Handshake.None,
+            rtsEnable: rtsEnable);
+
+        var connectionConfig = new ModbusConnectionConfig(
+            mode == ModbusFrameMode.Rtu ? "serial-rtu" : "serial-ascii",
+            serialConfig,
+            mode,
+            new[]
+            {
+                new ModbusDeviceConfig("dev-1", 1),
+                new ModbusDeviceConfig("dev-2", 2)
+            },
+            requestTimeout: TimeSpan.FromSeconds(2));
+
+        var errors = connectionConfig.Validate();
+        Ensure(errors.Count == 0, "串口配置校验失败: " + string.Join(" ", errors));
+
+        await using var slave = new MockSerialModbusSlave("COM11", serialConfig, mode);
+        await using var transport = new SerialTransport(serialConfig, loggerFactory.CreateLogger<SerialTransport>());
+        await using var runtime = new ModbusConnectionRuntime(
+            connectionConfig,
+            transport,
+            loggerFactory.CreateLogger<ModbusConnectionRuntime>());
+
+        var connectResult = await runtime.ConnectAsync();
+        Ensure(connectResult.IsSuccess, $"{mode} 串口连接失败: " + connectResult.Error);
+
+        var holding = await runtime.ReadHoldingRegistersAsync("dev-1", 0, 2);
+        Ensure(holding.IsSuccess && holding.Value.SequenceEqual(new ushort[] { 0, 0 }), $"{mode} 串口读取保持寄存器失败: " + holding.Error);
+
+        var write = await runtime.WriteSingleRegisterAsync("dev-1", 5, 0x1234);
+        Ensure(write.IsSuccess, $"{mode} 串口写单寄存器失败: " + write.Error);
+
+        holding = await runtime.ReadHoldingRegistersAsync("dev-1", 5, 1);
+        Ensure(holding.IsSuccess && holding.Value[0] == 0x1234, $"{mode} 串口写后回读失败。");
+
+        var writeMultiple = await runtime.WriteMultipleRegistersAsync("dev-2", 10, new ushort[] { 11, 22, 33 });
+        Ensure(writeMultiple.IsSuccess, $"{mode} 串口写多寄存器失败: " + writeMultiple.Error);
+
+        var otherHolding = await runtime.ReadHoldingRegistersAsync("dev-2", 10, 3);
+        Ensure(otherHolding.IsSuccess && otherHolding.Value.SequenceEqual(new ushort[] { 11, 22, 33 }), $"{mode} 串口多寄存器回读失败。");
+
+        var writeCoil = await runtime.WriteSingleCoilAsync("dev-1", 3, true);
+        Ensure(writeCoil.IsSuccess, $"{mode} 串口写单线圈失败: " + writeCoil.Error);
+
+        var coils = await runtime.ReadCoilsAsync("dev-1", 0, 8);
+        Ensure(coils.IsSuccess && coils.Value[3], $"{mode} 串口线圈回读失败。");
+
+        var inputRegisters = await runtime.ReadInputRegistersAsync("dev-2", 0, 2);
+        Ensure(inputRegisters.IsSuccess && inputRegisters.Value.SequenceEqual(new ushort[] { 200, 201 }), $"{mode} 串口输入寄存器读取失败: " + inputRegisters.Error);
+
+        var disconnectResult = await runtime.DisconnectAsync();
+        Ensure(disconnectResult.IsSuccess, $"{mode} 串口断开失败: " + disconnectResult.Error);
+
+        Console.WriteLine($"{mode} 串口 ConsoleTests 通过 (COM10<->COM11, RtsEnable={rtsEnable})。");
     }
 
     private static void Ensure(bool condition, string message)

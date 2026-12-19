@@ -12,6 +12,8 @@ namespace Him.Protocol.Modbus.Transport
 
         Task CloseAsync();
 
+        Task DiscardInputAsync();
+
         Task WriteAsync(ReadOnlyMemory<byte> buffer, CancellationToken cancellationToken);
 
         Task<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken);

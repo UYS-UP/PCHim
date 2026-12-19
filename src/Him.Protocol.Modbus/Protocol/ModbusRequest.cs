@@ -13,7 +13,7 @@ namespace Him.Protocol.Modbus.Protocol
 
             Pdu = pdu;
             FunctionCode = pdu[0];
-            IsWrite = ModbusTcpCodec.IsWriteFunction(FunctionCode);
+            IsWrite = ModbusPduCodec.IsWriteFunction(FunctionCode);
         }
 
         public byte FunctionCode { get; }
