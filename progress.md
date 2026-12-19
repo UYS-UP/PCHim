@@ -7,7 +7,8 @@
 - 阶段 3：配置体系与连接管理（待开始）：JSON 配置加载、连接/设备 ID 全局校验、连接管理器
 - 阶段 4：自动重连（已完成）与设备采集调度（待开始）
 - 阶段 5：公共连接内核抽取与 S7-1500 支持（已完成）
-- 阶段 6：WPF + Prism 界面与持久化（待开始）
+- 阶段 6：JSON 配置模型与采样值基础类型（已完成）
+- 阶段 7：WPF + Prism 界面与持久化（待开始）
 
 ## 阶段 1：Modbus TCP 核心运行时
 
@@ -62,8 +63,25 @@
 - `dotnet test tests/Him.Tests/Him.Tests.csproj`：74 个测试全部通过。
 - `dotnet run --project tests/Him.ConsoleTests/Him.ConsoleTests.csproj`：Modbus TCP、串口 RTU/ASCII、S7-1500 全部通过。
 
+## 阶段 6：JSON 配置模型与采样值基础类型
+
+### 已完成
+
+- 新增 `Him.Configuration`：纯 JSON 配置模型，统一 `*JsonConfig` 后缀，不引用协议/传输运行时。
+- 连接多态：`modbusTcp / modbusRtu / modbusAscii / s7`；点位多态：`modbus / s7`；使用自定义 `JsonConverterFactory` 按 `type` 分派并保留往返写回判别字段。
+- 配置字段：设备、点位权限、单位、描述、字节序（ABCD/DCBA/CDAB/BADC）、采集间隔、报警阈值（四级阈值 + 等级 + 回差 + 延时）、自动重连参数。
+- `ProjectJsonConfigValidator` 路径化校验：ID 唯一性、连接/串口/S7 参数、Modbus 寄存器/类型/长度、S7 区域/DB/偏移/长度、字节序适用性、报警阈值顺序与类型约束、设备与点位协议匹配。
+- `Him.Core` 新增 `PointValue`（`ulong + string + byte[]`，无 `object` 装箱）、`PointSample`（含数据类型和采样耗时，不含报警状态）。
+- 单元测试覆盖 JSON 多态反序列化/序列化往返、未知类型错误、校验规则、PointValue 类型往返与 PointSample 字段。
+
+### 验证结果
+
+- `dotnet build Him.sln`：成功，0 警告，0 错误。
+- `dotnet test tests/Him.Tests/Him.Tests.csproj`：87 个测试全部通过。
+- 控制台测试：Modbus TCP、串口 RTU/ASCII、S7-1500 保持通过。
+
 ### 下一步
 
-- JSON 配置加载和连接 ID 跨连接唯一性校验。
+- 实现 `ProjectJsonConfig` 到运行时配置/点位描述符的投影层。
 - 连接管理器统一持有连接生命周期和物理资源占用。
-- 设备采集调度和点位缓存。
+- 设备采集调度、点位缓存和报警评估层。

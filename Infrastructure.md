@@ -4,7 +4,24 @@
 
 ```text
 Him.Core
-  └─ Buffers/ByteBuffer：大端写入、扩容、切片等基础缓冲能力
+  ├─ Buffers/ByteBuffer：大端写入、扩容、切片等基础缓冲能力
+  └─ Points
+      ├─ PointValue / PointValueKind：ulong + string + byte[] 的无装箱点位值
+      └─ PointSample / PointQuality：不可变采样快照（含数据类型与采样耗时）
+
+Him.Configuration（纯配置，不引用运行时协议/传输）
+  ├─ Models
+  │   ├─ ProjectJsonConfig / ConnectionJsonConfig（多态：modbusTcp/modbusRtu/modbusAscii/s7）
+  │   ├─ DeviceJsonConfig / PointJsonConfig（多态：modbus/s7）
+  │   ├─ AcquisitionJsonConfig / AlarmJsonConfig / AlarmThresholdJsonConfig
+  │   └─ AutoReconnectJsonConfig / 各种 JsonConfig 枚举
+  ├─ Serialization
+  │   ├─ ConnectionJsonConfigConverterFactory / PointJsonConfigConverterFactory
+  │   ├─ JsonConfigSerializer（camelCase + 枚举字符串 + 多态 Converter）
+  │   └─ JsonConfigLoader（反序列化 + 校验结果）
+  └─ Validation
+      ├─ ProjectJsonConfigValidator（路径化配置校验）
+      └─ ConfigValidationError
 
 Him.Connections
   ├─ Transport
@@ -191,11 +208,33 @@ Him.S7
 - S7 Header 错误保留 `HeaderErrorClass + HeaderErrorCode`；`0x81` 应用关系类归连接级并触发重连，其余 Header 错误为 Device 级。
 - Item return code 独立保留在 `S7ItemReturnCode`，批量结果逐项返回，不影响连接状态。
 
-## 9. 当前限制
+## 9. JSON 配置模型与采样值
+
+### 配置边界
+
+- `Him.Configuration` 只有持久化配置：统一使用 `*JsonConfig` 后缀，纯 DTO + Converter + Validator，不引用 `Him.Modbus` / `Him.S7` / `Him.Connections`，不包含 `ILogger`、传输层或运行时状态。
+- 运行时配置 `ModbusConnectionConfig` / `S7ConnectionConfig` 与 JSON 配置彻底分离；后续由投影/映射层在校验通过后从 `ProjectJsonConfig` 生成运行时不可变快照，不把 JSON DTO 传进运行对象。
+- JSON 多态：
+  - 连接 `"type"`：`modbusTcp` / `modbusRtu` / `modbusAscii` / `s7`；
+  - 点位 `"type"`：`modbus` / `s7`；
+  - 使用 `JsonConverterFactory`（`CanConvert` 只匹配抽象基类）按 `"type"` 分派，写出时保留判别字段；未知/缺失类型抛出 `JsonException`，由 `JsonConfigLoader` 统一转为路径化错误。
+- 公共点位配置：`PointId / Name / Description / Unit / Access(ReadOnly|ReadWrite) / DataType / Length / ByteOrder / Acquisition.IntervalMs / Alarm`。
+- 字节序 `PointByteOrderJsonConfig`：`BigEndian(ABCD) / LittleEndian(DCBA) / BigEndianWordSwap(CDAB) / LittleEndianByteSwap(BADC)`；16 位数值只允许前两种，Bool/String/Bytes 只允许 BigEndian。
+- 报警配置：`Enabled / Deadband / DelayMs / Thresholds(LowLow/Low/High/HighHigh)`，每个阈值包含 `Value` 和 `Level(Low/Medium/High/Critical)`；只允许数值点位；校验阈值顺序、回差和延时非负；报警状态由上层根据采样值计算，不进入采样值。
+- 点位长度：`String` 配置最大字符数，`Bytes` 配置字节数，其余数据类型 `Length` 必须为 0。
+- 校验器检查连接/设备/点位 ID 唯一性、串口参数与 RTS 流控冲突、Modbus UnitId/寄存器地址/数量、S7 Rack/Slot/PDU/DB 号/位偏移、连接与点位协议匹配等，错误带 JSON 路径。
+
+### PointValue 与 PointSample
+
+- `PointValue` 为 `readonly struct`：`Kind` + `ulong _bits`（整数、Bool、Float32/Float64 位模式）+ `string? _text` + `byte[]? _bytes`；不保存 `object`，数值读取和报警比较不装箱；提供强类型访问器和 `TryGetDouble`。
+- `PointSample` 为 `readonly struct`：`ConnectionId / DeviceId / PointId / Name / Unit / DataType / Value / Quality / TimestampUtc / Sequence / SampleDuration / ErrorMessage`；不包含报警状态。
+- 采样成功 `Quality=Good`；失败 `Quality=Bad`、`Value=Empty` 并带错误信息；超时未更新可标记 `Stale/Unknown`。
+
+## 10. 当前限制
 
 - 单在途请求，未实现多请求流水线。
-- 无连接管理器，连接 ID 的跨连接唯一性待 JSON 配置阶段校验。
+- `ProjectJsonConfig` 到运行时配置/点位描述符的投影层尚未接入运行时；当前 JSON 配置模块只负责反序列化与校验。
+- 无连接管理器；Modbus/S7 现有运行时配置仍由代码构造，后续从 JSON 配置投影生成。
 - 未实现句柄/租约、点位缓存和采集调度器。
-- 无配置文件加载，当前配置由代码硬编码创建。
 - 串口 RTS 目前通过 `SerialPortConfig.RtsEnable` 在打开时设置，未提供运行时动态切换接口。
 - S7 当前仅面向模拟 S7-1500（Rack 0、Slot 1），未做多型号兼容和路由扩展。

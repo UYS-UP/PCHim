@@ -20,6 +20,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\Him.Core\Him.Core.csproj" />
+    <ProjectReference Include="..\..\src\Him.Configuration\Him.Configuration.csproj" />
     <ProjectReference Include="..\..\src\Him.Connections\Him.Connections.csproj" />
     <ProjectReference Include="..\..\src\Him.Modbus\Him.Modbus.csproj" />
     <ProjectReference Include="..\..\src\Him.S7\Him.S7.csproj" />

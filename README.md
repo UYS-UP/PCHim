@@ -4,7 +4,8 @@
 
 ## 项目结构
 
-- `src/Him.Core`：`netstandard2.1`，基础类型（当前包含 `ByteBuffer`）。
+- `src/Him.Core`：`netstandard2.1`，基础类型（`ByteBuffer`、`PointValue`、`PointSample`）。
+- `src/Him.Configuration`：`netstandard2.1`，纯 JSON 配置模型（统一 `*JsonConfig` 后缀）、多态自定义 Converter、配置校验和加载入口，不引用运行时协议或传输层。
 - `src/Him.Connections`：`netstandard2.1`，公共传输抽象、TCP 传输、泛型优先级邮箱和连接生命周期内核（含自动重连）。
 - `src/Him.Modbus`：`netstandard2.1`，Modbus 配置、结果结构、设备运行时、串口传输、Modbus 帧编解码和连接运行时。
 - `src/Him.S7`：`netstandard2.1`，S7 配置、地址、结果、设备运行时、TPKT/COTP/S7comm 协议栈和 S7-1500 连接运行时。
@@ -26,6 +27,8 @@ dotnet run --project tests/Him.ConsoleTests/Him.ConsoleTests.csproj
 - Modbus 写后回读：连接级配置开关，默认开启；写 + 回读同一个事务共享超时。
 - Modbus 串口：同步 `SerialPort` API，支持 `RtsEnable` 开关、分包/粘包处理、RTU 静默判帧、ASCII 定界符与 LRC、残帧超时清理。
 - S7-1500：TPKT + COTP + S7comm 协议栈；**连接成功必须 TCP + COTP + Setup Communication 握手全部成功**；批量多 Item 读/写，按协商 PDU 长度拆分；支持字节与 Bit 读写项；写后回读开关默认开启；Header 级与 Item 级分级错误。
+- JSON 配置：通过自定义 Converter 按 `"type"` 多态区分 `modbusTcp / modbusRtu / modbusAscii / s7` 连接与 `modbus / s7` 点位；配置包含设备、点位权限、单位、字节序、采集间隔、报警阈值/回差/延时/等级，统一校验后供运行时投影使用。
+- 运行时采样值：`PointValue` 使用 `PointValueKind + ulong + string + byte[]` 存储，不使用 `object` 装箱；`PointSample` 记录连接/设备/点位、名称、单位、数据类型、值、质量、时间戳、序号、采样耗时和错误信息，不包含报警状态。
 - 日志通过 `ILogger` 注入，测试使用 NLog。
 
 ## 测试约定
