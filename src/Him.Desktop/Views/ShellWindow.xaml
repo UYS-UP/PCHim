@@ -10,6 +10,7 @@
         MinHeight="640"
         WindowStartupLocation="CenterScreen"
         Background="{StaticResource AppBackgroundBrush}"
+        Foreground="{StaticResource TextPrimaryBrush}"
         FontFamily="{StaticResource PrimaryFontFamily}">
     <Grid>
         <Grid.RowDefinitions>
