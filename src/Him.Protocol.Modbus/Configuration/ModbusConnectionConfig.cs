@@ -1,0 +1,127 @@
+using System;
+using System.Collections.Generic;
+
+namespace Him.Protocol.Modbus
+{
+    public sealed class ModbusConnectionConfig
+    {
+        public const int DEFAULT_TCP_PORT = 502;
+        public const int DEFAULT_CONNECT_TIMEOUT_MILLISECONDS = 5000;
+        public const int DEFAULT_REQUEST_TIMEOUT_MILLISECONDS = 3000;
+        public const int DEFAULT_HIGH_PRIORITY_QUEUE_CAPACITY = 64;
+        public const int DEFAULT_NORMAL_PRIORITY_QUEUE_CAPACITY = 256;
+        public const bool DEFAULT_ENABLE_WRITE_READ_BACK = true;
+
+        public ModbusConnectionConfig(
+            string connectionId,
+            string host,
+            IReadOnlyList<ModbusDeviceConfig>? devices,
+            int port = DEFAULT_TCP_PORT,
+            TimeSpan? connectTimeout = null,
+            TimeSpan? requestTimeout = null,
+            int highPriorityQueueCapacity = DEFAULT_HIGH_PRIORITY_QUEUE_CAPACITY,
+            int normalPriorityQueueCapacity = DEFAULT_NORMAL_PRIORITY_QUEUE_CAPACITY,
+            bool enableWriteReadBack = DEFAULT_ENABLE_WRITE_READ_BACK)
+        {
+            ConnectionId = connectionId;
+            Host = host;
+            Devices = devices == null
+                ? Array.Empty<ModbusDeviceConfig>()
+                : new List<ModbusDeviceConfig>(devices).AsReadOnly();
+            Port = port;
+            ConnectTimeout = connectTimeout ?? TimeSpan.FromMilliseconds(DEFAULT_CONNECT_TIMEOUT_MILLISECONDS);
+            RequestTimeout = requestTimeout ?? TimeSpan.FromMilliseconds(DEFAULT_REQUEST_TIMEOUT_MILLISECONDS);
+            HighPriorityQueueCapacity = highPriorityQueueCapacity;
+            NormalPriorityQueueCapacity = normalPriorityQueueCapacity;
+            EnableWriteReadBack = enableWriteReadBack;
+        }
+
+        public string ConnectionId { get; }
+
+        public string Host { get; }
+
+        public int Port { get; }
+
+        public TimeSpan ConnectTimeout { get; }
+
+        public TimeSpan RequestTimeout { get; }
+
+        public int HighPriorityQueueCapacity { get; }
+
+        public int NormalPriorityQueueCapacity { get; }
+
+        public bool EnableWriteReadBack { get; }
+
+        public IReadOnlyList<ModbusDeviceConfig> Devices { get; }
+
+        public IReadOnlyList<string> Validate()
+        {
+            var errors = new List<string>();
+
+            if (string.IsNullOrWhiteSpace(ConnectionId))
+            {
+                errors.Add("ConnectionId 不能为空。");
+            }
+
+            if (string.IsNullOrWhiteSpace(Host))
+            {
+                errors.Add($"ConnectionId={ConnectionId} 的 Host 不能为空。");
+            }
+
+            if (Port < 1 || Port > 65535)
+            {
+                errors.Add($"ConnectionId={ConnectionId} 的 Port={Port} 超出范围 1-65535。");
+            }
+
+            if (ConnectTimeout <= TimeSpan.Zero)
+            {
+                errors.Add($"ConnectionId={ConnectionId} 的 ConnectTimeout 必须大于 0。");
+            }
+
+            if (RequestTimeout <= TimeSpan.Zero)
+            {
+                errors.Add($"ConnectionId={ConnectionId} 的 RequestTimeout 必须大于 0。");
+            }
+
+            if (HighPriorityQueueCapacity <= 0)
+            {
+                errors.Add($"ConnectionId={ConnectionId} 的 HighPriorityQueueCapacity 必须大于 0。");
+            }
+
+            if (NormalPriorityQueueCapacity <= 0)
+            {
+                errors.Add($"ConnectionId={ConnectionId} 的 NormalPriorityQueueCapacity 必须大于 0。");
+            }
+
+            var deviceIds = new HashSet<string>(StringComparer.Ordinal);
+            var unitIds = new HashSet<byte>();
+
+            foreach (var device in Devices)
+            {
+                if (device == null)
+                {
+                    errors.Add($"ConnectionId={ConnectionId} 存在空的设备配置。");
+                    continue;
+                }
+
+                foreach (var error in device.Validate())
+                {
+                    errors.Add($"ConnectionId={ConnectionId} {error}");
+                }
+
+                if (!string.IsNullOrWhiteSpace(device.DeviceId) && !deviceIds.Add(device.DeviceId))
+                {
+                    errors.Add($"ConnectionId={ConnectionId} 存在重复的 DeviceId={device.DeviceId}。");
+                }
+
+                if (device.UnitId >= ModbusDeviceConfig.MIN_UNIT_ID && device.UnitId <= ModbusDeviceConfig.MAX_UNIT_ID &&
+                    !unitIds.Add(device.UnitId))
+                {
+                    errors.Add($"ConnectionId={ConnectionId} 存在重复的 UnitId={device.UnitId}。");
+                }
+            }
+
+            return errors;
+        }
+    }
+}
