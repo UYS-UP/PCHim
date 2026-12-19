@@ -1,13 +1,27 @@
 using System;
 using System.Threading;
 using System.Threading.Tasks;
+using Him.Connections.Traffic;
 using Him.Connections.Transport;
 
 namespace Him.Modbus.Protocol
 {
     internal sealed class ModbusTcpFrameCodec : IModbusFrameCodec
     {
+        private readonly ITrafficSink _trafficSink;
+        private readonly string _connectionId;
+        private readonly string _protocol;
         private ushort _transactionId;
+
+        public ModbusTcpFrameCodec(
+            ITrafficSink? trafficSink = null,
+            string? connectionId = null,
+            string? protocol = "modbusTcp")
+        {
+            _trafficSink = trafficSink ?? NullTrafficSink.Instance;
+            _connectionId = connectionId ?? string.Empty;
+            _protocol = protocol ?? "modbusTcp";
+        }
 
         public async Task<FrameExchangeResult> ExchangeAsync(
             ITransport transport,
@@ -23,6 +37,7 @@ namespace Him.Modbus.Protocol
             try
             {
                 await transport.WriteAsync(adu, exchangeToken).ConfigureAwait(false);
+                _trafficSink.Publish(_connectionId, _protocol, TrafficDirection.Sent, adu);
             }
             catch (OperationCanceledException) when (loopToken.IsCancellationRequested)
             {
@@ -69,6 +84,11 @@ namespace Him.Modbus.Protocol
             {
                 return FrameExchangeResult.Failure(pduRead.Status, true, pduRead.Message);
             }
+
+            var responseAdu = new byte[header.Length + pdu.Length];
+            Array.Copy(header, 0, responseAdu, 0, header.Length);
+            Array.Copy(pdu, 0, responseAdu, header.Length, pdu.Length);
+            _trafficSink.Publish(_connectionId, _protocol, TrafficDirection.Received, responseAdu);
 
             if (pdu[0] == (byte)(request.FunctionCode | 0x80))
             {

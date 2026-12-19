@@ -265,7 +265,22 @@ Him.S7
 - `LatchUntilAcknowledged=true`：值恢复但未确认时进入 `ReturnedUnacknowledged`，确认后回 Normal；关闭锁存时恢复直接回 Normal。
 - 事件：`Raised / Escalated / Acknowledged / Returned / Cleared`；无数据库，无报警历史持久化。
 
-## 11. 当前限制
+## 11. 报文发送/接收捕获
+
+- 抽象在 `Him.Connections/Traffic/TrafficLogging.cs`：
+  - `TrafficDirection { Sent, Received }`；
+  - `TrafficFrame`：`ConnectionId / Protocol / Direction / TimestampUtc / Data / Hex`（Hex 在构造时一次性生成大写无分隔十六进制字符串）；
+  - `ITrafficSink.Publish(connectionId, protocol, direction, span)`；
+  - `NullTrafficSink`：默认空实现，不产生额外开销；
+  - `TrafficLogHub`：有界 `Channel<TrafficFrame>`（默认 1024，`DropOldest`，非阻塞写入），`Reader` 供 UI 异步监听，`TimeProvider` 生成时间戳。
+- 捕获点放在协议帧完整组装/解析层，而不是在 Transport 字节块层：
+  - Modbus TCP：`ModbusTcpFrameCodec` 发送完整 ADU 后发布 Sent，读取完整 MBAP+PDU 后发布 Received；
+  - Modbus RTU/ASCII：`ModbusSerialFrameCodecBase` 发送后发布 Sent，RTU 校验前发布完整帧，ASCII 在找到 CRLF 后发布 `:` 到 CRLF 的完整帧；
+  - S7：`S7ProtocolSession` 在 COTP CR/CC、Setup Communication 握手以及每个 Job 请求/响应 TPKT 帧收发时发布，协议名为 `"s7"`。
+- 运行时构造函数增加可选 `ITrafficSink? trafficSink`（Modbus/S7 均兼容原有调用）；未注入时使用空实现。
+- UI 监听方式：注入同一个 `TrafficLogHub`，从 `hub.Reader.ReadAllAsync()` 读取 `TrafficFrame`，直接绑定 `Hex`。写入方不等待 UI，慢消费者只丢弃旧报文，不会阻塞 I/O 循环。
+
+## 12. 当前限制
 
 - 单在途请求，未实现多请求流水线。
 - `ProjectJsonConfig` 到运行时配置/点位描述符的投影层尚未接入运行时；当前 JSON 配置模块只负责反序列化与校验。

@@ -6,6 +6,7 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Him.Connections;
 using Him.Connections.Runtime;
+using Him.Connections.Traffic;
 using Him.Connections.Transport;
 using Him.S7.Protocol;
 using Him.S7.Runtime;
@@ -15,12 +16,14 @@ namespace Him.S7
     public sealed class S7ConnectionRuntime : ConnectionRuntimeBase<S7TransactionRequest, S7ExchangeResult>
     {
         private readonly S7ConnectionConfig _config;
+        private readonly ITrafficSink _trafficSink;
         private S7ProtocolSession? _session;
 
         public S7ConnectionRuntime(
             S7ConnectionConfig config,
             ITransport transport,
-            ILogger<S7ConnectionRuntime>? logger = null)
+            ILogger<S7ConnectionRuntime>? logger = null,
+            ITrafficSink? trafficSink = null)
             : base(
                 ValidateConfig(config),
                 transport,
@@ -35,6 +38,7 @@ namespace Him.S7
                 config.AutoReconnectMaxAttempts)
         {
             _config = config;
+            _trafficSink = trafficSink ?? NullTrafficSink.Instance;
             DeviceManager = new S7DeviceManager(config.Devices);
         }
 
@@ -198,7 +202,7 @@ namespace Him.S7
                     (int)S7ConnectionError.ConnectFailed);
             }
 
-            var session = new S7ProtocolSession(_config, Transport, Logger);
+            var session = new S7ProtocolSession(_config, Transport, Logger, _trafficSink, _config.ConnectionId);
             try
             {
                 await session.OpenAsync(_config.HandshakeTimeout, cancellationToken).ConfigureAwait(false);

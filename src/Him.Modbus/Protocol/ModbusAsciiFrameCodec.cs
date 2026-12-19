@@ -1,4 +1,5 @@
 using System;
+using Him.Connections.Traffic;
 
 namespace Him.Modbus.Protocol
 {
@@ -12,8 +13,12 @@ namespace Him.Modbus.Protocol
         private const int MAX_PAYLOAD_BYTES = 255;
         private const string HEX_DIGITS = "0123456789ABCDEF";
 
-        public ModbusAsciiFrameCodec(SerialPortConfig config)
-            : base(config)
+        public ModbusAsciiFrameCodec(
+            SerialPortConfig config,
+            ITrafficSink? trafficSink = null,
+            string? connectionId = null,
+            string? protocol = "modbusAscii")
+            : base(config, trafficSink, connectionId, protocol ?? "modbusAscii")
         {
         }
 
@@ -85,6 +90,7 @@ namespace Him.Modbus.Protocol
                 return FrameParseOutcome.NeedMoreData;
             }
 
+            PublishTraffic(TrafficDirection.Received, span.Slice(0, crlfIndex + 2));
             var hexLength = crlfIndex - 1;
             if (hexLength < MIN_PAYLOAD_BYTES * 2 ||
                 hexLength > MAX_PAYLOAD_BYTES * 2 ||

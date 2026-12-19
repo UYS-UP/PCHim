@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
+using Him.Connections.Traffic;
 using Him.Connections.Transport;
 using Him.Core.Buffers;
 
@@ -13,13 +14,22 @@ namespace Him.S7.Protocol
         private readonly S7ConnectionConfig _config;
         private readonly ITransport _transport;
         private readonly ILogger _logger;
+        private readonly ITrafficSink _trafficSink;
+        private readonly string _connectionId;
         private ushort _pduReference;
 
-        public S7ProtocolSession(S7ConnectionConfig config, ITransport transport, ILogger logger)
+        public S7ProtocolSession(
+            S7ConnectionConfig config,
+            ITransport transport,
+            ILogger logger,
+            ITrafficSink? trafficSink = null,
+            string? connectionId = null)
         {
             _config = config;
             _transport = transport;
             _logger = logger;
+            _trafficSink = trafficSink ?? NullTrafficSink.Instance;
+            _connectionId = connectionId ?? config.ConnectionId;
         }
 
         public int NegotiatedPduSize { get; private set; }
@@ -38,7 +48,9 @@ namespace Him.S7.Protocol
                 try
                 {
                     await _transport.WriteAsync(crFrame, token).ConfigureAwait(false);
+                    _trafficSink.Publish(_connectionId, "s7", TrafficDirection.Sent, crFrame);
                     var ccPayload = await TpktCodec.ReadAsync(_transport, token).ConfigureAwait(false);
+                    _trafficSink.Publish(_connectionId, "s7", TrafficDirection.Received, TpktCodec.Build(ccPayload));
                     CotpCodec.ParseConnectionConfirm(ccPayload);
                 }
                 catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -81,7 +93,9 @@ namespace Him.S7.Protocol
                 try
                 {
                     await _transport.WriteAsync(frame, token).ConfigureAwait(false);
+                    _trafficSink.Publish(_connectionId, "s7", TrafficDirection.Sent, frame);
                     var payload = await TpktCodec.ReadAsync(_transport, token).ConfigureAwait(false);
+                    _trafficSink.Publish(_connectionId, "s7", TrafficDirection.Received, TpktCodec.Build(payload));
                     var cotpData = CotpCodec.ParseData(payload);
                     if (!cotpData.EndOfTransmission)
                     {
@@ -238,6 +252,7 @@ namespace Him.S7.Protocol
             {
                 await _transport.WriteAsync(frame, exchangeToken).ConfigureAwait(false);
                 sent = true;
+                _trafficSink.Publish(_connectionId, "s7", TrafficDirection.Sent, frame);
             }
             catch (OperationCanceledException) when (exchangeToken.IsCancellationRequested)
             {
@@ -267,6 +282,7 @@ namespace Him.S7.Protocol
                 while (true)
                 {
                     var payload = await TpktCodec.ReadAsync(_transport, exchangeToken).ConfigureAwait(false);
+                    _trafficSink.Publish(_connectionId, "s7", TrafficDirection.Received, TpktCodec.Build(payload));
                     var cotpData = CotpCodec.ParseData(payload);
                     parts.Add(cotpData.Data);
                     if (cotpData.EndOfTransmission)

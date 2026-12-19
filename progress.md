@@ -93,10 +93,15 @@
 - `Him.Acquisition`：Modbus/S7 采集计划分组、`PointValueCodec` 解码（含字节序）、`ModbusAcquisitionSource`/`S7AcquisitionSource`、`AcquisitionService` 单连接串行调度并跳过过期周期。
 - 测试：Storage 5 个、Alarms 6 个、Acquisition 7 个、配置补充 2 个；使用 `TestTimeProvider` 验证延时/定时/调度。
 
+### 报文捕获补充
+
+- 新增 `Him.Connections.Traffic`：`TrafficFrame`、`ITrafficSink`、`NullTrafficSink`、`TrafficLogHub`（有界 DropOldest 通道 + TimeProvider 时间戳 + Hex）。
+- Modbus TCP/RTU/ASCII 与 S7 的帧级 Sent/Received 完整报文发布已接入；连接运行时构造函数支持可选 `ITrafficSink`。
+
 ### 验证结果
 
 - `dotnet build Him.sln`：成功，0 警告，0 错误。
-- `dotnet test tests/Him.Tests/Him.Tests.csproj`：106 个测试全部通过。
+- `dotnet test tests/Him.Tests/Him.Tests.csproj`：109 个测试全部通过。
 - 控制台测试：Modbus TCP、串口 RTU/ASCII、S7-1500 保持通过。
 
 ### 下一步

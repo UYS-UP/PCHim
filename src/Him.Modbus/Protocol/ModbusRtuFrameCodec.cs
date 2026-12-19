@@ -1,4 +1,5 @@
 using System;
+using Him.Connections.Traffic;
 using Him.Core.Buffers;
 
 namespace Him.Modbus.Protocol
@@ -10,8 +11,12 @@ namespace Him.Modbus.Protocol
         private const int WRITE_RESPONSE_FRAME_LENGTH = 8;
         private const int MAX_READ_BYTE_COUNT = 250;
 
-        public ModbusRtuFrameCodec(SerialPortConfig config)
-            : base(config)
+        public ModbusRtuFrameCodec(
+            SerialPortConfig config,
+            ITrafficSink? trafficSink = null,
+            string? connectionId = null,
+            string? protocol = "modbusRtu")
+            : base(config, trafficSink, connectionId, protocol ?? "modbusRtu")
         {
         }
 
@@ -104,8 +109,9 @@ namespace Him.Modbus.Protocol
             return FrameParseOutcome.NeedMoreData;
         }
 
-        private static FrameExchangeResult ValidateFrame(ModbusRequest request, byte unitId, ReadOnlySpan<byte> frame)
+        private FrameExchangeResult ValidateFrame(ModbusRequest request, byte unitId, ReadOnlySpan<byte> frame)
         {
+            PublishTraffic(TrafficDirection.Received, frame);
             if (frame.Length < 4)
             {
                 return FrameExchangeResult.Failure(FrameExchangeStatus.ProtocolViolation, true, "RTU 帧长度不足。");

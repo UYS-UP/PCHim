@@ -35,6 +35,7 @@ dotnet run --project tests/Him.ConsoleTests/Him.ConsoleTests.csproj
 - 采集与存储：`AcquisitionService` 每连接单 worker 串行调度，按到期时间执行并跳过已错过周期；Modbus 合并同从站/同周期/同寄存器类型连续地址并限制 125 寄存器/2000 位，S7 按设备/周期批量读取；结果批量写入 `PointStorage`。
 - `PointStorage` 使用双缓冲，单消费者按时间戳/序号只保留每个点位最新 `PointSample`，向后发布不可变快照；提供 `BatchCommitted` 事件供报警层消费。
 - 报警：`AlarmEngine` 每点位只输出一个最高等级报警，支持触发延时（`TimeProvider` 定时器）、回差、`latchUntilAcknowledged`（默认 true）、按点位确认、事件通知；不接数据库，不把报警状态放进采样值。
+- 报文捕获：可在创建连接运行时注入 `ITrafficSink`（通常使用 `TrafficLogHub`）；Modbus TCP/RTU/ASCII 和 S7 在帧编解码/协议会话层发布完整的 Sent / Received 原始帧字节，UI 通过 `TrafficLogHub.Reader` 异步监听并读取 `TrafficFrame.Hex` 展示 hex 报文。未注入时使用 `NullTrafficSink`，不产生额外开销。
 - 日志通过 `ILogger` 注入，测试使用 NLog。
 
 ## 测试约定

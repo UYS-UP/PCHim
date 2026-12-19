@@ -6,6 +6,7 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Him.Connections;
 using Him.Connections.Runtime;
+using Him.Connections.Traffic;
 using Him.Connections.Transport;
 using Him.Modbus.Protocol;
 using Him.Modbus.Runtime;
@@ -25,7 +26,8 @@ namespace Him.Modbus
         public ModbusConnectionRuntime(
             ModbusConnectionConfig config,
             ITransport transport,
-            ILogger<ModbusConnectionRuntime>? logger = null)
+            ILogger<ModbusConnectionRuntime>? logger = null,
+            ITrafficSink? trafficSink = null)
             : base(
                 ValidateConfig(config),
                 transport,
@@ -41,7 +43,7 @@ namespace Him.Modbus
         {
             _config = config;
             DeviceManager = new ModbusDeviceManager(config.Devices);
-            _frameCodec = CreateFrameCodec(config);
+            _frameCodec = CreateFrameCodec(config, ConnectionId, trafficSink ?? NullTrafficSink.Instance);
         }
 
         public new ModbusConnectionState State => (ModbusConnectionState)(int)base.State;
@@ -608,16 +610,19 @@ namespace Him.Modbus
             }
         }
 
-        private static IModbusFrameCodec CreateFrameCodec(ModbusConnectionConfig config)
+        private static IModbusFrameCodec CreateFrameCodec(
+            ModbusConnectionConfig config,
+            string connectionId,
+            ITrafficSink trafficSink)
         {
             switch (config.FrameMode)
             {
                 case ModbusFrameMode.Tcp:
-                    return new ModbusTcpFrameCodec();
+                    return new ModbusTcpFrameCodec(trafficSink, connectionId, "modbusTcp");
                 case ModbusFrameMode.Rtu:
-                    return new ModbusRtuFrameCodec(config.SerialPort!);
+                    return new ModbusRtuFrameCodec(config.SerialPort!, trafficSink, connectionId, "modbusRtu");
                 case ModbusFrameMode.Ascii:
-                    return new ModbusAsciiFrameCodec(config.SerialPort!);
+                    return new ModbusAsciiFrameCodec(config.SerialPort!, trafficSink, connectionId, "modbusAscii");
                 default:
                     throw new ArgumentOutOfRangeException(nameof(config), "不支持的帧模式。");
             }

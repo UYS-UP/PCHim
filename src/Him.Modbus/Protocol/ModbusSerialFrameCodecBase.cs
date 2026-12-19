@@ -2,6 +2,7 @@ using System;
 using System.Diagnostics;
 using System.Threading;
 using System.Threading.Tasks;
+using Him.Connections.Traffic;
 using Him.Connections.Transport;
 
 namespace Him.Modbus.Protocol
@@ -14,17 +15,32 @@ namespace Him.Modbus.Protocol
         private readonly byte[] _readChunk = new byte[READ_CHUNK_SIZE];
         private readonly long _residualFrameTimeoutTicks;
         private readonly long _interFrameSilenceTimeoutTicks;
+        private readonly ITrafficSink _trafficSink;
+        private readonly string _connectionId;
+        private readonly string _protocol;
         private long _firstByteTimestamp;
         private long _lastByteTimestamp;
 
-        protected ModbusSerialFrameCodecBase(SerialPortConfig config)
+        protected ModbusSerialFrameCodecBase(
+            SerialPortConfig config,
+            ITrafficSink? trafficSink = null,
+            string? connectionId = null,
+            string? protocol = null)
         {
             Config = config ?? throw new ArgumentNullException(nameof(config));
             _residualFrameTimeoutTicks = TimeSpanToTimestampTicks(config.ResidualFrameTimeout);
             _interFrameSilenceTimeoutTicks = TimeSpanToTimestampTicks(config.InterFrameSilenceTimeout);
+            _trafficSink = trafficSink ?? NullTrafficSink.Instance;
+            _connectionId = connectionId ?? string.Empty;
+            _protocol = protocol ?? string.Empty;
         }
 
         protected SerialPortConfig Config { get; }
+
+        protected void PublishTraffic(TrafficDirection direction, ReadOnlySpan<byte> frame)
+        {
+            _trafficSink.Publish(_connectionId, _protocol, direction, frame);
+        }
 
         protected ReadOnlySpan<byte> BufferedSpan => _frameBuffer.AsSpan();
 
@@ -57,6 +73,7 @@ namespace Him.Modbus.Protocol
             try
             {
                 await transport.WriteAsync(adu, exchangeToken).ConfigureAwait(false);
+                PublishTraffic(TrafficDirection.Sent, adu);
             }
             catch (OperationCanceledException) when (loopToken.IsCancellationRequested)
             {
