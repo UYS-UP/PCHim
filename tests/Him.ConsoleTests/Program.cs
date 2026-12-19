@@ -1,7 +1,7 @@
 using System.IO.Ports;
 using System.Net;
-using Him.Protocol.Modbus;
-using Him.Protocol.Modbus.Transport;
+using Him.Modbus;
+using Him.Modbus.Transport;
 using Microsoft.Extensions.Logging;
 using NLog.Extensions.Logging;
 

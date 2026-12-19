@@ -5,7 +5,7 @@
 ## 项目结构
 
 - `src/Him.Core`：`netstandard2.1`，基础类型（当前包含 `ByteBuffer`）。
-- `src/Him.Protocol.Modbus`：`netstandard2.1`，Modbus 配置、结果结构、设备运行时、优先级邮箱、TCP/串口传输和连接运行时。
+- `src/Him.Modbus`：`netstandard2.1`，Modbus 配置、结果结构、设备运行时、优先级邮箱、TCP/串口传输和连接运行时。
 - `tests/Him.Tests`：`net10.0`，NUnit 单元测试，使用 NLog 注入日志。
 - `tests/Him.ConsoleTests`：`net10.0`，控制台测试，覆盖 TCP（`127.0.0.1:8686`）和虚拟串口（`COM10<->COM11`）。
 

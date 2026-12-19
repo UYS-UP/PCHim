@@ -17,7 +17,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\Him.Core\Him.Core.csproj" />
-    <ProjectReference Include="..\..\src\Him.Protocol.Modbus\Him.Protocol.Modbus.csproj" />
+    <ProjectReference Include="..\..\src\Him.Modbus\Him.Modbus.csproj" />
   </ItemGroup>
 
   <ItemGroup>

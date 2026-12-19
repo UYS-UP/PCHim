@@ -1,4 +1,4 @@
-﻿
+
 Microsoft Visual Studio Solution File, Format Version 12.00
 Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "src", "src", "{827E0CD3-B72D-47B6-A68D-7590B98EB39B}"
 EndProject
@@ -6,7 +6,7 @@ Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "tests", "tests", "{0AB3BF05
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Him.Core", "src\Him.Core\Him.Core.csproj", "{9C657EF9-6611-4540-9A36-5AB8F3BE2899}"
 EndProject
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Him.Protocol.Modbus", "src\Him.Protocol.Modbus\Him.Protocol.Modbus.csproj", "{DBE8CC19-E66B-4263-9E51-EA9153CFA594}"
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Him.Modbus", "src\Him.Modbus\Him.Modbus.csproj", "{DBE8CC19-E66B-4263-9E51-EA9153CFA594}"
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Him.Tests", "tests\Him.Tests\Him.Tests.csproj", "{2468FE9E-6921-4901-AC0B-B092848BC96D}"
 EndProject

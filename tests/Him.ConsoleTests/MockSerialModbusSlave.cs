@@ -1,6 +1,6 @@
 using System.IO.Ports;
 using System.Text;
-using Him.Protocol.Modbus;
+using Him.Modbus;
 
 namespace Him.ConsoleTests;
 

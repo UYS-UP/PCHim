@@ -6,7 +6,7 @@
 Him.Core
   └─ Buffers/ByteBuffer：大端写入、扩容、切片等基础缓冲能力
 
-Him.Protocol.Modbus
+Him.Modbus
   ├─ Configuration
   │   ├─ ModbusConnectionConfig：连接参数（TCP/串口）、超时、队列容量、写后回读开关、FrameMode
   │   ├─ ModbusDeviceConfig：DeviceId、UnitId

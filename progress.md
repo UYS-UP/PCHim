@@ -10,7 +10,7 @@
 
 ## 阶段 1：Modbus TCP 核心运行时
 
-- 建立 `Him.Core`、`Him.Protocol.Modbus`、`Him.Tests`、`Him.ConsoleTests` 项目。
+- 建立 `Him.Core`、`Him.Modbus`、`Him.Tests`、`Him.ConsoleTests` 项目。
 - `Him.Core` 实现 `ByteBuffer`。
 - 配置校验、分级错误模型、设备运行时快照、`ITransport` / `TcpTransport`。
 - Modbus TCP 常用功能码：01、02、03、04、05、06、0F、10。

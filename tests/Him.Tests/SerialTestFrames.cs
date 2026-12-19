@@ -1,6 +1,6 @@
 using System.Text;
-using Him.Protocol.Modbus;
-using Him.Protocol.Modbus.Protocol;
+using Him.Modbus;
+using Him.Modbus.Protocol;
 
 namespace Him.Tests;
 
