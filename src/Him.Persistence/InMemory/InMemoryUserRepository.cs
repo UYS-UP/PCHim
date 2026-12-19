@@ -58,19 +58,4 @@ namespace Him.Persistence.InMemory
             return Task.CompletedTask;
         }
     }
-
-    public sealed class InMemoryPermissionRepository : IPermissionRepository
-    {
-        private readonly InMemoryIdentityStore _store;
-
-        public InMemoryPermissionRepository(InMemoryIdentityStore store)
-        {
-            _store = store;
-        }
-
-        public Task<IReadOnlyList<PermissionEntity>> GetAllAsync(CancellationToken cancellationToken = default)
-        {
-            return Task.FromResult(_store.GetAllPermissions());
-        }
-    }
 }

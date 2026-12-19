@@ -1,0 +1,70 @@
+using System.Threading.Tasks;
+using CommunityToolkit.Mvvm.ComponentModel;
+using CommunityToolkit.Mvvm.Input;
+using Him.Application.Identity;
+using Him.Desktop.Events;
+using Him.Desktop.Regions;
+using Him.Persistence.Entities;
+using Prism.Events;
+using Prism.Regions;
+
+namespace Him.Desktop.ViewModels
+{
+    public sealed partial class ShellViewModel : ObservableObject
+    {
+        private readonly IRegionManager _regionManager;
+        private readonly IAuthService _authService;
+        private readonly IEventAggregator _eventAggregator;
+        private bool _initialized;
+
+        public ShellViewModel(
+            IRegionManager regionManager,
+            IAuthService authService,
+            IEventAggregator eventAggregator)
+        {
+            _regionManager = regionManager;
+            _authService = authService;
+            _eventAggregator = eventAggregator;
+            _eventAggregator.GetEvent<UserLoggedInEvent>().Subscribe(OnUserLoggedIn);
+        }
+
+        [ObservableProperty]
+        private bool isLoggedIn;
+
+        [ObservableProperty]
+        private string currentUserText = string.Empty;
+
+        public void Initialize()
+        {
+            if (_initialized)
+            {
+                return;
+            }
+
+            _initialized = true;
+            _regionManager.RequestNavigate(RegionNames.ContentRegion, nameof(Views.LoginView));
+        }
+
+        private void OnUserLoggedIn(UserEntity user)
+        {
+            IsLoggedIn = true;
+            CurrentUserText = $"当前用户：{user.Username}";
+            _regionManager.RequestNavigate(RegionNames.ContentRegion, nameof(Views.PermissionView));
+        }
+
+        [RelayCommand]
+        private void NavigatePermission()
+        {
+            _regionManager.RequestNavigate(RegionNames.ContentRegion, nameof(Views.PermissionView));
+        }
+
+        [RelayCommand]
+        private async Task LogoutAsync()
+        {
+            await _authService.LogoutAsync();
+            IsLoggedIn = false;
+            CurrentUserText = string.Empty;
+            _regionManager.RequestNavigate(RegionNames.ContentRegion, nameof(Views.LoginView));
+        }
+    }
+}

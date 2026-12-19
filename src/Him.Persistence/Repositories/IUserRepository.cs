@@ -23,9 +23,4 @@ namespace Him.Persistence.Repositories
 
         Task SetPermissionIdsAsync(long userId, IReadOnlyCollection<int> permissionIds, CancellationToken cancellationToken = default);
     }
-
-    public interface IPermissionRepository
-    {
-        Task<IReadOnlyList<PermissionEntity>> GetAllAsync(CancellationToken cancellationToken = default);
-    }
 }

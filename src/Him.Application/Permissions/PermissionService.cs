@@ -2,15 +2,6 @@ using Him.Persistence.Entities;
 
 namespace Him.Application.Permissions
 {
-    public interface IPermissionService
-    {
-        bool HasPermission(string permissionCode);
-
-        bool IsAuthenticated { get; }
-
-        UserEntity? CurrentUser { get; }
-    }
-
     public sealed class PermissionService : IPermissionService
     {
         private readonly Identity.IUserSession _session;

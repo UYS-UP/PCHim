@@ -1,5 +1,3 @@
-using System.Threading;
-using System.Threading.Tasks;
 using Him.Persistence.Entities;
 
 namespace Him.Application.Identity
@@ -28,12 +26,5 @@ namespace Him.Application.Identity
         {
             return new AuthResult(false, errorMessage, null);
         }
-    }
-
-    public interface IAuthService
-    {
-        Task<AuthResult> LoginAsync(string username, string password, CancellationToken cancellationToken = default);
-
-        Task LogoutAsync(CancellationToken cancellationToken = default);
     }
 }

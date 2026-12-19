@@ -2,71 +2,12 @@ using System;
 using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
-using Him.Application.Identity;
 using Him.Application.Security;
 using Him.Persistence.Entities;
 using Him.Persistence.Repositories;
 
 namespace Him.Application.Identity
 {
-    public readonly struct OperationResult
-    {
-        private OperationResult(bool isSuccess, string errorMessage)
-        {
-            IsSuccess = isSuccess;
-            ErrorMessage = errorMessage;
-        }
-
-        public bool IsSuccess { get; }
-
-        public string ErrorMessage { get; }
-
-        public static OperationResult Ok()
-        {
-            return new OperationResult(true, string.Empty);
-        }
-
-        public static OperationResult Fail(string errorMessage)
-        {
-            return new OperationResult(false, errorMessage);
-        }
-    }
-
-    public sealed class UserDetails
-    {
-        public UserDetails(UserEntity user, IReadOnlyList<int> permissionIds)
-        {
-            User = user;
-            PermissionIds = permissionIds;
-        }
-
-        public UserEntity User { get; }
-
-        public IReadOnlyList<int> PermissionIds { get; }
-    }
-
-    public interface IUserManagementService
-    {
-        Task<IReadOnlyList<UserDetails>> GetUsersAsync(CancellationToken cancellationToken = default);
-
-        Task<IReadOnlyList<PermissionEntity>> GetPermissionsAsync(CancellationToken cancellationToken = default);
-
-        Task<OperationResult> CreateUserAsync(
-            string username,
-            string password,
-            IReadOnlyCollection<int> permissionIds,
-            CancellationToken cancellationToken = default);
-
-        Task<OperationResult> UpdateUserAsync(
-            long userId,
-            string username,
-            string? newPassword,
-            IReadOnlyCollection<int> permissionIds,
-            CancellationToken cancellationToken = default);
-
-        Task<OperationResult> DeleteUserAsync(long userId, CancellationToken cancellationToken = default);
-    }
-
     public sealed class UserManagementService : IUserManagementService
     {
         private const int MIN_PASSWORD_LENGTH = 6;

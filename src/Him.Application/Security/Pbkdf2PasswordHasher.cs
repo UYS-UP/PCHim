@@ -3,13 +3,6 @@ using System.Security.Cryptography;
 
 namespace Him.Application.Security
 {
-    public interface IPasswordHasher
-    {
-        string HashPassword(string password);
-
-        bool VerifyPassword(string password, string encodedHash);
-    }
-
     public sealed class Pbkdf2PasswordHasher : IPasswordHasher
     {
         private const string ALGORITHM = "PBKDF2-SHA256";
