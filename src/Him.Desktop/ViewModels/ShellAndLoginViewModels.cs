@@ -41,7 +41,6 @@ namespace Him.Desktop.ViewModels
             {
                 return;
             }
-
             _initialized = true;
             _regionManager.RequestNavigate(RegionNames.ContentRegion, nameof(Views.LoginView));
         }

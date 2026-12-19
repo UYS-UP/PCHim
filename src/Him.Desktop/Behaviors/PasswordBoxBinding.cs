@@ -10,7 +10,7 @@ namespace Him.Desktop.Behaviors
                 "BoundPassword",
                 typeof(string),
                 typeof(PasswordBoxBinding),
-                new FrameworkPropertyMetadata(string.Empty, FrameworkPropertyMetadataOptions.BindsTwoWayByDefault, OnBoundPasswordChanged));
+                new FrameworkPropertyMetadata(null, FrameworkPropertyMetadataOptions.BindsTwoWayByDefault, OnBoundPasswordChanged));
 
         public static readonly DependencyProperty IsUpdatingProperty =
             DependencyProperty.RegisterAttached(
