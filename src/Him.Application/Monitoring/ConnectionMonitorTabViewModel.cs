@@ -6,6 +6,8 @@ using System.Threading.Tasks;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Him.Alarms;
+using Him.Application.Identity;
+using Him.Application.Permissions;
 using Him.Connections;
 using Him.Core.Points;
 using Him.Storage;
@@ -19,6 +21,8 @@ namespace Him.Application.Monitoring
         private readonly MonitoringConnectionDefinition _definition;
         private readonly TimeProvider _timeProvider;
         private readonly SynchronizationContext? _uiContext;
+        private readonly IAlarmHistoryDialogService? _alarmHistoryDialogService;
+        private readonly IPermissionService? _permissionService;
         private readonly Dictionary<PointKey, PointMonitorViewModel> _pointsByKey =
             new Dictionary<PointKey, PointMonitorViewModel>();
         private IReadOnlyDictionary<PointKey, PointAlarmSnapshot>? _lastAlarmSnapshot;
@@ -27,11 +31,15 @@ namespace Him.Application.Monitoring
         public ConnectionMonitorTabViewModel(
             MonitoringConnectionDefinition definition,
             TimeProvider? timeProvider = null,
-            SynchronizationContext? uiContext = null)
+            SynchronizationContext? uiContext = null,
+            IAlarmHistoryDialogService? alarmHistoryDialogService = null,
+            IPermissionService? permissionService = null)
         {
             _definition = definition ?? throw new ArgumentNullException(nameof(definition));
             _timeProvider = timeProvider ?? TimeProvider.System;
             _uiContext = uiContext ?? SynchronizationContext.Current;
+            _alarmHistoryDialogService = alarmHistoryDialogService;
+            _permissionService = permissionService;
 
             var colorIndex = 0;
             foreach (var deviceDefinition in definition.Devices)
@@ -57,6 +65,12 @@ namespace Him.Application.Monitoring
         public string HeaderText => string.IsNullOrWhiteSpace(Name)
             ? $"{ConnectionId} · {ProtocolLabel}"
             : $"{Name} · {ProtocolLabel}";
+
+        public bool CanWritePoints =>
+            _permissionService == null || _permissionService.HasPermission(PermissionCodes.DevicesWrite);
+
+        public bool CanAcknowledgeAlarms =>
+            _permissionService == null || _permissionService.HasPermission(PermissionCodes.AlarmsAck);
 
         public ObservableCollection<DeviceMonitorViewModel> Devices { get; } = new ObservableCollection<DeviceMonitorViewModel>();
 
@@ -175,6 +189,135 @@ namespace Him.Application.Monitoring
             }
         }
 
+        public async Task WritePointAsync(PointMonitorViewModel point)
+        {
+            if (point == null || point.IsWriting)
+            {
+                return;
+            }
+
+            SelectPoint(point);
+            ErrorMessage = string.Empty;
+            StatusMessage = string.Empty;
+            if (!CanWritePoints)
+            {
+                const string permissionMessage = "权限不足：没有设备写入权限（devices.write）。";
+                ErrorMessage = permissionMessage;
+                AddLocalLog("WARN", $"{point.DeviceId}/{point.PointId} 写入被拒绝：缺少 devices.write 权限。");
+                return;
+            }
+
+            if (!point.CanWrite)
+            {
+                ErrorMessage = "该点位为只读或不支持写入。";
+                return;
+            }
+
+            point.IsWriting = true;
+            try
+            {
+                var session = _session;
+                if (session == null || !session.IsConnected)
+                {
+                    const string message = "请先连接后再写入点位。";
+                    ErrorMessage = message;
+                    AddLocalLog("WARN", $"{point.DeviceId}/{point.PointId} 写入失败：{message}");
+                    return;
+                }
+
+                var result = await session.WritePointAsync(point.Definition, point.WriteValueText);
+                if (!result.IsSuccess)
+                {
+                    ErrorMessage = $"写入 {point.PointId} 失败：{result.ErrorMessage}";
+                    return;
+                }
+
+                StatusMessage = $"写入 {point.PointId} 成功，正在回读...";
+                var sample = await session.ReadSinglePointAsync(point.Definition);
+                StatusMessage = sample.Quality == PointQuality.Good
+                    ? $"写入 {point.PointId} 成功，回读值：{PointValueFormatter.FormatValue(sample.Value)}"
+                    : $"写入 {point.PointId} 成功，但回读失败：{sample.ErrorMessage}";
+                point.WriteValueText = string.Empty;
+            }
+            catch (Exception ex)
+            {
+                ErrorMessage = $"写入 {point.PointId} 失败：{ex.Message}";
+                AddLocalLog("ERROR", $"{point.DeviceId}/{point.PointId} 写入异常：{ex.Message}");
+            }
+            finally
+            {
+                point.IsWriting = false;
+            }
+        }
+
+        public async Task<bool> AcknowledgeAlarmAsync(AlarmHistoryItem item)
+        {
+            if (item == null)
+            {
+                return false;
+            }
+
+            ErrorMessage = string.Empty;
+            StatusMessage = string.Empty;
+            if (!CanAcknowledgeAlarms)
+            {
+                ErrorMessage = "权限不足：没有报警确认权限（alarms.ack）。";
+                AddLocalLog("WARN", $"确认报警 {item.DeviceId}/{item.PointId} 被拒绝：缺少 alarms.ack 权限。");
+                return false;
+            }
+
+            if (!item.RequiresAcknowledgment)
+            {
+                ErrorMessage = "当前报警无需确认。";
+                return false;
+            }
+
+            var session = _session;
+            if (session == null || !session.IsConnected)
+            {
+                ErrorMessage = "请先连接后再确认报警。";
+                AddLocalLog("WARN", $"确认报警 {item.DeviceId}/{item.PointId} 失败：连接未建立。");
+                return false;
+            }
+
+            try
+            {
+                var success = await session.AcknowledgeAlarmAsync(item.PointKey);
+                if (!success)
+                {
+                    ErrorMessage = $"确认报警 {item.DeviceId}/{item.PointId} 失败。";
+                    return false;
+                }
+
+                StatusMessage = $"已确认报警：{item.DeviceId}/{item.PointId}";
+                RefreshAlarms();
+                return true;
+            }
+            catch (Exception ex)
+            {
+                ErrorMessage = $"确认报警 {item.DeviceId}/{item.PointId} 异常：{ex.Message}";
+                AddLocalLog("ERROR", $"确认报警异常：{ex.Message}");
+                return false;
+            }
+        }
+
+        public void OpenAlarmHistory(PointMonitorViewModel point)
+        {
+            if (point == null)
+            {
+                return;
+            }
+
+            SelectPoint(point);
+            if (_alarmHistoryDialogService == null)
+            {
+                ErrorMessage = "报警历史窗口服务不可用。";
+                return;
+            }
+
+            _alarmHistoryDialogService.Show(new AlarmHistoryViewModel(this, point));
+        }
+
         public void Refresh()
         {
             if (!IsBusy)
@@ -238,6 +381,7 @@ namespace Him.Application.Monitoring
             session.RuntimeLogAdded += OnRuntimeLogAdded;
             session.TrafficFrameAdded += OnTrafficFrameAdded;
             session.SamplesCommitted += OnSamplesCommitted;
+            session.AlarmChanged += OnAlarmChanged;
             try
             {
                 var result = await session.ConnectAsync();
@@ -322,7 +466,7 @@ namespace Him.Application.Monitoring
                 {
                     if (snapshot != null && snapshot.TryGetValue(point.Key, out var alarm))
                     {
-                        point.SetAlarm(alarm.Level);
+                        point.SetAlarm(alarm.Level, alarm.Status);
                         switch (alarm.Level)
                         {
                             case AlarmLevel.Critical:
@@ -362,6 +506,48 @@ namespace Him.Application.Monitoring
                     }
                 }
             });
+        }
+
+        private void OnAlarmChanged(AlarmEvent alarmEvent)
+        {
+            PostToUi(() => HandleAlarmEvent(alarmEvent));
+        }
+
+        private void HandleAlarmEvent(AlarmEvent alarmEvent)
+        {
+            if (!_pointsByKey.TryGetValue(alarmEvent.Snapshot.PointKey, out var point))
+            {
+                return;
+            }
+
+            switch (alarmEvent.EventType)
+            {
+                case AlarmEventType.Raised:
+                case AlarmEventType.Escalated:
+                {
+                    point.CloseOpenAlarms("已被新报警替代");
+                    point.AddAlarmHistory(new AlarmHistoryItem(
+                        alarmEvent.Snapshot,
+                        alarmEvent.TimestampUtc,
+                        alarmEvent.EventType,
+                        point.Name));
+                    break;
+                }
+                case AlarmEventType.Acknowledged:
+                case AlarmEventType.Returned:
+                case AlarmEventType.Cleared:
+                {
+                    var item = point.FindLatestOpenAlarm();
+                    if (item != null)
+                    {
+                        point.ApplyAlarmEvent(item, alarmEvent.Snapshot, alarmEvent.TimestampUtc, alarmEvent.EventType);
+                    }
+
+                    break;
+                }
+            }
+
+            RefreshAlarms();
         }
 
         private void OnRuntimeLogAdded(MonitoringLogEntry entry)

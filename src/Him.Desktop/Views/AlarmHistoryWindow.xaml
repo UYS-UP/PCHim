@@ -1,0 +1,102 @@
+<Window x:Class="Him.Desktop.Views.AlarmHistoryWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="报警历史"
+        Width="920"
+        Height="520"
+        MinWidth="760"
+        MinHeight="420"
+        WindowStartupLocation="CenterOwner"
+        ShowInTaskbar="False"
+        Background="{StaticResource AppBackgroundBrush}"
+        Foreground="{StaticResource TextPrimaryBrush}"
+        FontFamily="{StaticResource PrimaryFontFamily}">
+    <Grid Margin="16">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <Grid Grid.Row="0" Margin="0,0,0,12">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <StackPanel>
+                <TextBlock Text="报警历史与确认" Style="{StaticResource TitleTextStyle}" />
+                <TextBlock Text="{Binding PointTitle}"
+                           Style="{StaticResource SecondaryTextStyle}"
+                           Margin="0,4,0,0" />
+            </StackPanel>
+            <Border Grid.Column="1" Background="#FFF4D6" CornerRadius="4" Padding="10,4" VerticalAlignment="Center">
+                <TextBlock Text="{Binding PendingCountText}" Foreground="{StaticResource WarningBrush}" FontWeight="SemiBold" />
+            </Border>
+        </Grid>
+
+        <Border Grid.Row="1" Style="{StaticResource CardBorderStyle}" Padding="10" Margin="0,0,0,10">
+            <DockPanel LastChildFill="False">
+                <StackPanel Orientation="Horizontal" DockPanel.Dock="Left">
+                    <Button Content="确认选中报警"
+                            Style="{StaticResource PrimaryButtonStyle}"
+                            Command="{Binding AcknowledgeSelectedCommand}"
+                            IsEnabled="{Binding CanAcknowledgeSelected}"
+                            Margin="0,0,8,0" />
+                    <Button Content="确认全部待确认"
+                            Style="{StaticResource SecondaryButtonStyle}"
+                            Command="{Binding AcknowledgeAllCommand}"
+                            IsEnabled="{Binding CanAcknowledgeAll}"
+                            Margin="0,0,8,0" />
+                    <Button Content="刷新"
+                            Style="{StaticResource SecondaryButtonStyle}"
+                            Command="{Binding RefreshCommand}" />
+                </StackPanel>
+                <Button DockPanel.Dock="Right"
+                        Content="关闭"
+                        Style="{StaticResource SecondaryButtonStyle}"
+                        Click="OnCloseClick" />
+            </DockPanel>
+        </Border>
+
+        <Grid Grid.Row="2">
+            <DataGrid ItemsSource="{Binding Items}"
+                      SelectedItem="{Binding SelectedItem, Mode=TwoWay}"
+                      SelectionMode="Single">
+                <DataGrid.RowStyle>
+                    <Style TargetType="DataGridRow" BasedOn="{StaticResource {x:Type DataGridRow}}">
+                        <Style.Triggers>
+                            <DataTrigger Binding="{Binding RequiresAcknowledgment}" Value="True">
+                                <Setter Property="Background" Value="#FDEDEC" />
+                            </DataTrigger>
+                        </Style.Triggers>
+                    </Style>
+                </DataGrid.RowStyle>
+                <DataGrid.Columns>
+                    <DataGridTextColumn Header="触发时间" Binding="{Binding TriggerTimeText}" Width="145" />
+                    <DataGridTextColumn Header="等级" Binding="{Binding LevelText}" Width="55" />
+                    <DataGridTextColumn Header="阈值类型" Binding="{Binding ThresholdKindText}" Width="68" />
+                    <DataGridTextColumn Header="触发值" Binding="{Binding ValueText}" Width="68" />
+                    <DataGridTextColumn Header="阈值" Binding="{Binding ThresholdText}" Width="68" />
+                    <DataGridTextColumn Header="状态" Binding="{Binding StatusText}" Width="110" />
+                    <DataGridTextColumn Header="确认时间" Binding="{Binding AcknowledgeTimeText}" Width="140" />
+                    <DataGridTextColumn Header="最近变化" Binding="{Binding LastChangedTimeText}" Width="*" />
+                </DataGrid.Columns>
+            </DataGrid>
+            <TextBlock Text="当前点位暂无报警历史记录。"
+                       Style="{StaticResource SecondaryTextStyle}"
+                       HorizontalAlignment="Center"
+                       VerticalAlignment="Center"
+                       IsHitTestVisible="False"
+                       Visibility="{Binding HasHistory, Converter={StaticResource InverseBooleanToVisibilityConverter}}" />
+        </Grid>
+
+        <StackPanel Grid.Row="3" Margin="0,10,0,0">
+            <TextBlock Text="{Binding PermissionHint}"
+                       Style="{StaticResource ErrorTextStyle}"
+                       Visibility="{Binding ShowPermissionHint, Converter={StaticResource BooleanToVisibilityConverter}}" />
+            <TextBlock Text="{Binding ErrorMessage}" Style="{StaticResource ErrorTextStyle}" />
+            <TextBlock Text="{Binding StatusMessage}" Style="{StaticResource SuccessTextStyle}" Margin="0,4,0,0" />
+        </StackPanel>
+    </Grid>
+</Window>

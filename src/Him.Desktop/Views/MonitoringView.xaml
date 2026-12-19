@@ -234,84 +234,152 @@
                                                                                             </Style.Triggers>
                                                                                         </Style>
                                                                                     </Border.Style>
-                                                                                    <Grid>
-                                                                                        <Grid.ColumnDefinitions>
-                                                                                            <ColumnDefinition Width="22" />
-                                                                                            <ColumnDefinition Width="2*" />
-                                                                                            <ColumnDefinition Width="1*" />
-                                                                                            <ColumnDefinition Width="48" />
-                                                                                            <ColumnDefinition Width="76" />
-                                                                                            <ColumnDefinition Width="46" />
-                                                                                        </Grid.ColumnDefinitions>
-                                                                                        <CheckBox Grid.Column="0"
-                                                                                                  IsChecked="{Binding IsTrendChecked, Mode=TwoWay}"
-                                                                                                  ToolTip="在总览曲线中显示该点位"
-                                                                                                  VerticalAlignment="Center"
-                                                                                                  Margin="0" />
-                                                                                        <Button Grid.Column="1"
-                                                                                                Style="{StaticResource LinkButtonStyle}"
-                                                                                                Command="{Binding SelectCommand}"
-                                                                                                HorizontalAlignment="Left"
-                                                                                                ToolTip="{Binding Description}"
-                                                                                                Margin="0,0,4,0">
-                                                                                            <StackPanel>
-                                                                                                <StackPanel Orientation="Horizontal">
-                                                                                                    <TextBlock Text="{Binding Name}" FontWeight="SemiBold" Foreground="{StaticResource TextPrimaryBrush}" TextTrimming="CharacterEllipsis" />
-                                                                                                    <Border Background="{StaticResource DangerBrush}"
-                                                                                                            CornerRadius="2"
-                                                                                                            Padding="4,0"
-                                                                                                            Margin="5,0,0,0"
-                                                                                                            Visibility="{Binding HasAlarm, Converter={StaticResource BooleanToVisibilityConverter}}">
-                                                                                                        <TextBlock Text="{Binding AlarmText}" Foreground="White" FontSize="10" />
-                                                                                                    </Border>
+                                                                                    <StackPanel>
+                                                                                        <Grid>
+                                                                                            <Grid.ColumnDefinitions>
+                                                                                                <ColumnDefinition Width="22" />
+                                                                                                <ColumnDefinition Width="2*" />
+                                                                                                <ColumnDefinition Width="1*" />
+                                                                                                <ColumnDefinition Width="48" />
+                                                                                                <ColumnDefinition Width="76" />
+                                                                                            </Grid.ColumnDefinitions>
+                                                                                            <CheckBox Grid.Column="0"
+                                                                                                      IsChecked="{Binding IsTrendChecked, Mode=TwoWay}"
+                                                                                                      ToolTip="在总览曲线中显示该点位"
+                                                                                                      VerticalAlignment="Center"
+                                                                                                      Margin="0" />
+                                                                                            <Button Grid.Column="1"
+                                                                                                    Style="{StaticResource LinkButtonStyle}"
+                                                                                                    Command="{Binding SelectCommand}"
+                                                                                                    HorizontalAlignment="Left"
+                                                                                                    ToolTip="{Binding Description}"
+                                                                                                    Margin="0,0,4,0">
+                                                                                                <StackPanel>
+                                                                                                    <StackPanel Orientation="Horizontal">
+                                                                                                        <TextBlock Text="{Binding Name}" FontWeight="SemiBold" Foreground="{StaticResource TextPrimaryBrush}" TextTrimming="CharacterEllipsis" />
+                                                                                                        <Border Background="{StaticResource DangerBrush}"
+                                                                                                                CornerRadius="2"
+                                                                                                                Padding="4,0"
+                                                                                                                Margin="5,0,0,0"
+                                                                                                                Visibility="{Binding HasAlarm, Converter={StaticResource BooleanToVisibilityConverter}}">
+                                                                                                            <TextBlock Text="{Binding AlarmText}" Foreground="White" FontSize="10" />
+                                                                                                        </Border>
+                                                                                                    </StackPanel>
+                                                                                                    <StackPanel Orientation="Horizontal">
+                                                                                                        <TextBlock Text="{Binding PointId}" Style="{StaticResource SecondaryTextStyle}" FontSize="11" />
+                                                                                                        <TextBlock Text="{Binding DataTypeText}" Style="{StaticResource SecondaryTextStyle}" FontSize="11" Margin="6,0,0,0" />
+                                                                                                    </StackPanel>
                                                                                                 </StackPanel>
-                                                                                                <StackPanel Orientation="Horizontal">
-                                                                                                    <TextBlock Text="{Binding PointId}" Style="{StaticResource SecondaryTextStyle}" FontSize="11" />
-                                                                                                    <TextBlock Text="{Binding DataTypeText}" Style="{StaticResource SecondaryTextStyle}" FontSize="11" Margin="6,0,0,0" />
-                                                                                                </StackPanel>
+                                                                                            </Button>
+                                                                                            <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+                                                                                                <TextBlock Text="{Binding ValueText}"
+                                                                                                           FontWeight="SemiBold"
+                                                                                                           FontSize="14"
+                                                                                                           ToolTip="{Binding ErrorMessage}">
+                                                                                                    <TextBlock.Style>
+                                                                                                        <Style TargetType="TextBlock">
+                                                                                                            <Setter Property="Foreground" Value="{StaticResource TextSecondaryBrush}" />
+                                                                                                            <Style.Triggers>
+                                                                                                                <DataTrigger Binding="{Binding IsGood}" Value="True">
+                                                                                                                    <Setter Property="Foreground" Value="{StaticResource AccentBrush}" />
+                                                                                                                </DataTrigger>
+                                                                                                            </Style.Triggers>
+                                                                                                        </Style>
+                                                                                                    </TextBlock.Style>
+                                                                                                </TextBlock>
+                                                                                                <TextBlock Text="{Binding Unit}"
+                                                                                                           Style="{StaticResource SecondaryTextStyle}"
+                                                                                                           FontSize="11"
+                                                                                                           Margin="3,0,0,0"
+                                                                                                           VerticalAlignment="Bottom" />
                                                                                             </StackPanel>
-                                                                                        </Button>
-                                                                                        <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
-                                                                                            <TextBlock Text="{Binding ValueText}"
-                                                                                                       FontWeight="SemiBold"
-                                                                                                       FontSize="14"
-                                                                                                       ToolTip="{Binding ErrorMessage}">
-                                                                                                <TextBlock.Style>
-                                                                                                    <Style TargetType="TextBlock">
-                                                                                                        <Setter Property="Foreground" Value="{StaticResource TextSecondaryBrush}" />
-                                                                                                        <Style.Triggers>
-                                                                                                            <DataTrigger Binding="{Binding IsGood}" Value="True">
-                                                                                                                <Setter Property="Foreground" Value="{StaticResource AccentBrush}" />
-                                                                                                            </DataTrigger>
-                                                                                                        </Style.Triggers>
-                                                                                                    </Style>
-                                                                                                </TextBlock.Style>
-                                                                                            </TextBlock>
-                                                                                            <TextBlock Text="{Binding Unit}"
+                                                                                            <TextBlock Grid.Column="3"
+                                                                                                       Text="{Binding QualityText}"
                                                                                                        Style="{StaticResource SecondaryTextStyle}"
                                                                                                        FontSize="11"
-                                                                                                       Margin="3,0,0,0"
-                                                                                                       VerticalAlignment="Bottom" />
-                                                                                        </StackPanel>
-                                                                                        <TextBlock Grid.Column="3"
-                                                                                                   Text="{Binding QualityText}"
-                                                                                                   Style="{StaticResource SecondaryTextStyle}"
-                                                                                                   FontSize="11"
-                                                                                                   VerticalAlignment="Center" />
-                                                                                        <TextBlock Grid.Column="4"
-                                                                                                   Text="{Binding TimestampText}"
-                                                                                                   Style="{StaticResource SecondaryTextStyle}"
-                                                                                                   FontSize="11"
-                                                                                                   VerticalAlignment="Center" />
-                                                                                        <Button Grid.Column="5"
-                                                                                                Content="单读"
-                                                                                                Style="{StaticResource SecondaryButtonStyle}"
-                                                                                                Command="{Binding SingleReadCommand}"
-                                                                                                IsEnabled="{Binding IsReading, Converter={StaticResource InverseBooleanConverter}}"
-                                                                                                Padding="8,3"
-                                                                                                MinHeight="26"
-                                                                                                FontSize="11" />
-                                                                                    </Grid>
+                                                                                                       VerticalAlignment="Center" />
+                                                                                            <TextBlock Grid.Column="4"
+                                                                                                       Text="{Binding TimestampText}"
+                                                                                                       Style="{StaticResource SecondaryTextStyle}"
+                                                                                                       FontSize="11"
+                                                                                                       VerticalAlignment="Center" />
+                                                                                        </Grid>
+
+                                                                                        <Border Margin="28,8,0,2"
+                                                                                                Padding="10"
+                                                                                                Background="White"
+                                                                                                BorderBrush="{StaticResource BorderBrush}"
+                                                                                                BorderThickness="1"
+                                                                                                CornerRadius="3"
+                                                                                                Visibility="{Binding IsSelected, Converter={StaticResource BooleanToVisibilityConverter}}">
+                                                                                            <StackPanel>
+                                                                                                <Grid>
+                                                                                                    <Grid.ColumnDefinitions>
+                                                                                                        <ColumnDefinition Width="*" />
+                                                                                                        <ColumnDefinition Width="Auto" />
+                                                                                                    </Grid.ColumnDefinitions>
+                                                                                                    <StackPanel Grid.Column="0" Margin="0,0,8,0">
+                                                                                                        <TextBlock Text="{Binding WriteHint}"
+                                                                                                                   Style="{StaticResource SecondaryTextStyle}"
+                                                                                                                   FontSize="11" />
+                                                                                                        <TextBox Text="{Binding WriteValueText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                                                                                                 IsEnabled="{Binding CanWriteNow}"
+                                                                                                                 Margin="0,3,0,0"
+                                                                                                                 MinHeight="28" />
+                                                                                                    </StackPanel>
+                                                                                                    <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Bottom">
+                                                                                                        <Button Content="写入"
+                                                                                                                Style="{StaticResource PrimaryButtonStyle}"
+                                                                                                                Command="{Binding WriteCommand}"
+                                                                                                                IsEnabled="{Binding CanWriteNow}"
+                                                                                                                Padding="10,4"
+                                                                                                                MinHeight="28"
+                                                                                                                FontSize="12"
+                                                                                                                Margin="0,0,4,0" />
+                                                                                                        <Button Content="单读"
+                                                                                                                Style="{StaticResource SecondaryButtonStyle}"
+                                                                                                                Command="{Binding SingleReadCommand}"
+                                                                                                                IsEnabled="{Binding IsReading, Converter={StaticResource InverseBooleanConverter}}"
+                                                                                                                Padding="10,4"
+                                                                                                                MinHeight="28"
+                                                                                                                FontSize="12"
+                                                                                                                Margin="0,0,4,0" />
+                                                                                                        <Button Content="{Binding AlarmHistoryButtonText}"
+                                                                                                                Style="{StaticResource SecondaryButtonStyle}"
+                                                                                                                Command="{Binding OpenAlarmHistoryCommand}"
+                                                                                                                Padding="10,4"
+                                                                                                                MinHeight="28"
+                                                                                                                FontSize="11" />
+                                                                                                    </StackPanel>
+                                                                                                </Grid>
+                                                                                                <Grid Margin="0,8,0,0">
+                                                                                                    <Grid.ColumnDefinitions>
+                                                                                                        <ColumnDefinition Width="Auto" />
+                                                                                                        <ColumnDefinition Width="*" />
+                                                                                                        <ColumnDefinition Width="Auto" />
+                                                                                                    </Grid.ColumnDefinitions>
+                                                                                                    <TextBlock Text="待确认报警："
+                                                                                                               Style="{StaticResource SecondaryTextStyle}"
+                                                                                                               VerticalAlignment="Center" />
+                                                                                                    <ComboBox Grid.Column="1"
+                                                                                                              ItemsSource="{Binding PendingAlarmHistory}"
+                                                                                                              SelectedItem="{Binding SelectedPendingAlarm, Mode=TwoWay}"
+                                                                                                              DisplayMemberPath="Summary"
+                                                                                                              IsEnabled="{Binding HasPendingAlarmHistory}"
+                                                                                                              Margin="6,0,0,0"
+                                                                                                              MinHeight="28"
+                                                                                                              FontSize="11" />
+                                                                                                    <TextBlock Grid.Column="2"
+                                                                                                               Text="暂无待确认报警"
+                                                                                                               Style="{StaticResource SecondaryTextStyle}"
+                                                                                                               FontSize="11"
+                                                                                                               Margin="8,0,0,0"
+                                                                                                               VerticalAlignment="Center"
+                                                                                                               Visibility="{Binding HasPendingAlarmHistory, Converter={StaticResource InverseBooleanToVisibilityConverter}}" />
+                                                                                                </Grid>
+                                                                                            </StackPanel>
+                                                                                        </Border>
+                                                                                    </StackPanel>
                                                                                 </Border>
                                                                             </DataTemplate>
                                                                         </ItemsControl.ItemTemplate>

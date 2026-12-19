@@ -344,16 +344,45 @@ Him.S7
 - 日志：`MonitoringLogSink` 记录运行时日志（限制 300 条），`TrafficLogEntry` 格式化 Hex 帧（TX/RX）；标签页内左右分栏 `ListBox` 最新置顶展示，新增时裁剪尾部。
 - 布局：`MonitoringView` 的空状态与权限不足页复用卡片样式；连接内容为“顶部状态栏 + 设备/曲线中部 + 底部日志区”；设备卡片报警徽标使用四色（严重红/高橙/中琥珀/低钢蓝），无报警时降低透明度。
 
-## 14. 当前限制
+## 14. 点位写入、报警确认与报警历史窗口
+
+### 点位写入
+
+- `PointWriteCodec.TryParse` 按点位数据类型解析文本：Bool 支持 true/false、1/0、on/off、开/关；整数/浮点使用 InvariantCulture 并做范围校验；String 检查不超过配置长度；Bytes 支持 `01 0A FF`、`01-0A-FF`、逗号分隔的十六进制。
+- `PointWriteCodec.EncodeCanonical` 生成网络大端规范字节；`TransformByteOrder` 按 `PointByteOrder` 编码为设备字节序；`ToRegisters` 将偶数长度字节拆为 Modbus 寄存器；`EncodeS7String` 按 `maxLength + 2` 生成 S7 String 格式（长度字节 + 实际长度 + ASCII 字符）。
+- `MonitoringConnectionSession.WritePointAsync` 仅允许可写点位：
+  - Modbus Coil → `WriteSingleCoilAsync`；HoldingRegister → `WriteMultipleRegistersAsync`（单点最多 123 个寄存器，运行时按配置执行写后回读）；DiscreteInput/InputRegister 返回不支持写入。
+  - S7 Bool → `WriteBit`；其他类型 → `S7WriteItem` 字节写入（运行时写后回读）；Inputs 区域视为不可写。
+- 写入成功由标签页自动调用单点读取刷新实时值/曲线/报警；写入失败或输入无效时显示错误并写入运行日志，不修改当前显示值。
+
+### 报警历史与确认
+
+- `MonitoringConnectionSession` 订阅 `AlarmEngine.AlarmEvent`，通过 `AlarmChanged` 转发给标签页；标签页在 UI 线程处理事件，按点位维护 `AlarmHistory`（全部历史，最新在前）与 `PendingAlarmHistory`（需要确认的最新报警，最新在前）。
+- 事件处理：
+  - Raised/Escalated：关闭该点位旧的未关闭记录（“已被新报警替代”），创建新历史记录；
+  - Returned：更新当前未关闭记录为“已恢复·待确认”，仍保留在待确认列表；
+  - Acknowledged：更新记录状态/确认时间；活动已确认记录从待确认列表移除；
+  - Cleared：更新记录并标记关闭（“已清除”），从待确认列表移除。
+- `PointMonitorViewModel.SetAlarm(level, status)` 将点位行徽标显示为“等级·待确认 / 等级·已确认”；`AlarmHistoryItem` 触发计算属性通知（状态文本、摘要、时间、确认时间等）。
+- 选中点位展开区包含：写入输入框+写入按钮、单读按钮、“报警历史（待确认 N）”按钮，以及待确认报警下拉 `ComboBox`（`DisplayMemberPath=Summary`）。
+- `IAlarmHistoryDialogService` 由 Desktop `AlarmHistoryDialogService` 实现，模态打开 `AlarmHistoryWindow`；`AlarmHistoryViewModel` 管理 `AlarmHistory`/`PendingAlarmHistory` 视图、选中行、确认选中/确认全部待确认/刷新命令及权限提示，窗口关闭时 `Dispose` 取消集合订阅。
+- `AlarmHistoryWindow` 使用只读 `DataGrid` 展示触发时间、等级、阈值类型、触发值、阈值、状态、确认时间、最近变化；待确认行浅红底；顶部按钮“确认选中报警 / 确认全部待确认 / 刷新 / 关闭”。
+
+### 权限模型
+
+- 写入：`devices.write`；确认：`alarms.ack`。`ConnectionMonitorTabViewModel` 根据 `IPermissionService` 计算 `CanWritePoints` / `CanAcknowledgeAlarms`；点位 `CanWrite/CanWriteNow` 叠加写权限；`WriteHint` 在无权限时提示“无设备写入权限（devices.write）”。
+- `AlarmHistoryViewModel` 暴露 `CanAcknowledge/CanAcknowledgeSelected/CanAcknowledgeAll/PermissionHint`，窗口按钮绑定这些属性；即使通过命令或直接调用方法，`ConnectionMonitorTabViewModel.WritePointAsync/AcknowledgeAlarmAsync` 也会重新校验权限并记录拒绝日志。
+- 报警历史查看不要求 `alarms.ack`，只限制确认操作。
+
+## 15. 当前限制
 
 - 单在途请求，未实现多请求流水线。
-- `ProjectJsonConfig` 到运行时配置/点位描述符的投影层尚未接入运行时；当前 JSON 配置模块只负责反序列化与校验。
+- 监控模块内部已有 `ProjectJsonConfig -> MonitoringConnectionDefinition/MonitoringRuntime` 投影与会话引导，但尚未抽出全局统一连接管理器；配置编辑器仍为文件级加载/保存，运行中的监控会话在重新进入页面时按工作区配置重建，未提供热重载或运行中增量应用。
 - 设备离线门控/重试熔断尚未接入 Modbus/S7 连接运行时的每次操作入口；`DeviceHealthJsonConfig` 字段与校验已准备。
-- 报警引擎与存储尚未由统一引导层自动串联（当前通过 `BatchCommitted` 事件或手动转发衔接）。
+- Storage 与 AlarmEngine 当前由监控会话内部事件串联，尚未抽出全局引导层；报警历史仅驻留当前监控标签页内存，断开/重载配置/退出后不持久化，也未提供历史导出。
 - WPF 用户/权限数据当前为内存模拟仓储，尚未接入 SQLite/MySQL；应用异常退出时在线状态不会自动清理，后续可加会话超时/启动重置。
-- WPF 当前实现登录、权限控制、系统配置编辑器与设备监控页面；监控页支持连接/断开、自动采集展示、单读、实时曲线、报警数量与 Hex/运行日志，但尚未提供写点位、报警确认、历史存储/导出与独立报警查看页面。配置编辑器仍为文件级加载/保存，运行中的监控会话在重新进入页面时按工作区配置重建，未提供配置热重载或运行中增量应用。
-- 监控趋势每点位仅保留最近 600 个数值点，报警与运行日志为内存有限缓冲；监控会话当前只做读/监视，不提供写点位操作，也未接入持久化历史数据。
-- 无连接管理器；Modbus/S7 现有运行时配置仍由代码构造，后续从 JSON 配置投影生成。
+- 监控页支持连接/断开、自动采集、单读、点位写入、报警确认、实时曲线、报警数量、待确认下拉、报警历史窗口与 Hex/运行日志；尚未提供独立报警确认页面、报警声音提示、历史存储/导出与批量点位写入。配置编辑器仍为文件级加载/保存。
+- 监控趋势每点位仅保留最近 600 个数值点，报警与运行日志为内存有限缓冲；报警确认权限与写入权限仅在当前会话权限快照内生效，管理员修改当前登录用户权限后需重新登录刷新。
 - 未实现句柄/租约。
 - 串口 RTS 目前通过 `SerialPortConfig.RtsEnable` 在打开时设置，未提供运行时动态切换接口。
 - S7 当前仅面向模拟 S7-1500（Rack 0、Slot 1），未做多型号兼容和路由扩展。

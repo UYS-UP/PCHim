@@ -43,6 +43,7 @@ namespace Him.Desktop
             containerRegistry.RegisterSingleton<IDialogPromptService, DialogPromptService>();
             containerRegistry.RegisterSingleton<IConfigFileService, ConfigFileService>();
             containerRegistry.RegisterSingleton<IConfigPromptService, ConfigPromptService>();
+            containerRegistry.RegisterSingleton<IAlarmHistoryDialogService, AlarmHistoryDialogService>();
             containerRegistry.RegisterSingleton<ConfigurationWorkspace>();
             containerRegistry.RegisterSingleton<MonitoringViewModel>();
 

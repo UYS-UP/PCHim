@@ -1,3 +1,6 @@
+using System;
+using System.Collections.ObjectModel;
+using System.Linq;
 using System.Threading.Tasks;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
@@ -42,6 +45,37 @@ namespace Him.Application.Monitoring
 
         public int TrendColorIndex { get; }
 
+        public bool CanWrite => _definition.CanWrite && _owner.CanWritePoints;
+
+        public bool CanWriteNow => CanWrite && !IsWriting;
+
+        public string WriteHint
+        {
+            get
+            {
+                if (!_definition.CanWrite)
+                {
+                    return "只读点位不可写入";
+                }
+
+                if (!_owner.CanWritePoints)
+                {
+                    return "无设备写入权限（devices.write）";
+                }
+
+                return string.IsNullOrEmpty(Unit)
+                    ? $"输入 {DataTypeText} 值："
+                    : $"输入 {DataTypeText} 值（{Unit}）：";
+            }
+        }
+
+        public ObservableCollection<AlarmHistoryItem> AlarmHistory { get; } = new ObservableCollection<AlarmHistoryItem>();
+
+        public ObservableCollection<AlarmHistoryItem> PendingAlarmHistory { get; } = new ObservableCollection<AlarmHistoryItem>();
+
+        public string AlarmHistoryButtonText =>
+            HasPendingAlarmHistory ? $"报警历史（待确认 {PendingAlarmHistory.Count}）" : "报警历史";
+
         [ObservableProperty]
         private string valueText = "--";
 
@@ -61,6 +95,9 @@ namespace Him.Application.Monitoring
         private bool isReading;
 
         [ObservableProperty]
+        private bool isWriting;
+
+        [ObservableProperty]
         private bool isTrendChecked;
 
         [ObservableProperty]
@@ -75,9 +112,28 @@ namespace Him.Application.Monitoring
         [ObservableProperty]
         private bool hasTrendData;
 
+        [ObservableProperty]
+        private string writeValueText = string.Empty;
+
+        [ObservableProperty]
+        private AlarmHistoryItem? selectedPendingAlarm;
+
+        [ObservableProperty]
+        private bool hasPendingAlarmHistory;
+
         partial void OnIsTrendCheckedChanged(bool value)
         {
             _owner.RefreshTrendSelection();
+        }
+
+        partial void OnIsWritingChanged(bool value)
+        {
+            OnPropertyChanged(nameof(CanWriteNow));
+        }
+
+        partial void OnHasPendingAlarmHistoryChanged(bool value)
+        {
+            OnPropertyChanged(nameof(AlarmHistoryButtonText));
         }
 
         public void ApplySample(PointSample sample)
@@ -113,12 +169,17 @@ namespace Him.Application.Monitoring
             ErrorMessage = message ?? string.Empty;
         }
 
-        public void SetAlarm(AlarmLevel? level)
+        public void SetAlarm(AlarmLevel? level, PointAlarmStatus? status = null)
         {
             if (level.HasValue)
             {
+                var suffix = status == PointAlarmStatus.ActiveAcknowledged
+                    ? "·已确认"
+                    : status == PointAlarmStatus.ActiveUnacknowledged || status == PointAlarmStatus.ReturnedUnacknowledged
+                        ? "·待确认"
+                        : string.Empty;
                 HasAlarm = true;
-                AlarmText = PointValueFormatter.FormatAlarmLevel(level.Value);
+                AlarmText = PointValueFormatter.FormatAlarmLevel(level.Value) + suffix;
             }
             else
             {
@@ -132,6 +193,72 @@ namespace Him.Application.Monitoring
             return _trend.GetSnapshot();
         }
 
+        internal void AddAlarmHistory(AlarmHistoryItem item)
+        {
+            AlarmHistory.Insert(0, item);
+            SyncPendingAlarm(item);
+        }
+
+        internal AlarmHistoryItem? FindLatestOpenAlarm()
+        {
+            foreach (var item in AlarmHistory)
+            {
+                if (!item.IsClosed)
+                {
+                    return item;
+                }
+            }
+
+            return null;
+        }
+
+        internal void ApplyAlarmEvent(
+            AlarmHistoryItem item,
+            PointAlarmSnapshot snapshot,
+            DateTimeOffset timestampUtc,
+            AlarmEventType eventType)
+        {
+            item.Apply(snapshot, timestampUtc, eventType);
+            if (eventType == AlarmEventType.Cleared)
+            {
+                item.MarkClosed("已清除");
+            }
+
+            SyncPendingAlarm(item);
+        }
+
+        internal void CloseOpenAlarms(string reason)
+        {
+            foreach (var item in AlarmHistory)
+            {
+                if (!item.IsClosed)
+                {
+                    item.MarkClosed(reason);
+                }
+            }
+
+            PendingAlarmHistory.Clear();
+            NotifyPendingAlarmState();
+        }
+
+        internal void SyncPendingAlarm(AlarmHistoryItem item)
+        {
+            var contains = PendingAlarmHistory.Contains(item);
+            if (item.RequiresAcknowledgment)
+            {
+                if (!contains)
+                {
+                    PendingAlarmHistory.Insert(0, item);
+                }
+            }
+            else if (contains)
+            {
+                PendingAlarmHistory.Remove(item);
+            }
+
+            NotifyPendingAlarmState();
+        }
+
         [RelayCommand]
         private void Select()
         {
@@ -142,6 +269,34 @@ namespace Him.Application.Monitoring
         private Task SingleReadAsync()
         {
             return _owner.ReadPointAsync(this);
+        }
+
+        [RelayCommand]
+        private Task WriteAsync()
+        {
+            return _owner.WritePointAsync(this);
+        }
+
+        [RelayCommand]
+        private void OpenAlarmHistory()
+        {
+            _owner.OpenAlarmHistory(this);
+        }
+
+        private void NotifyPendingAlarmState()
+        {
+            HasPendingAlarmHistory = PendingAlarmHistory.Count > 0;
+            if (SelectedPendingAlarm != null && !PendingAlarmHistory.Contains(SelectedPendingAlarm))
+            {
+                SelectedPendingAlarm = PendingAlarmHistory.FirstOrDefault();
+            }
+
+            if (SelectedPendingAlarm == null && PendingAlarmHistory.Count > 0)
+            {
+                SelectedPendingAlarm = PendingAlarmHistory[0];
+            }
+
+            OnPropertyChanged(nameof(AlarmHistoryButtonText));
         }
     }
 }

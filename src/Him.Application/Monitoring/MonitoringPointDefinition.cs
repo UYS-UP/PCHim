@@ -1,5 +1,4 @@
 using System;
-using System.Collections.Generic;
 using Him.Acquisition;
 using Him.Alarms;
 using Him.Core.Points;
@@ -14,6 +13,9 @@ namespace Him.Application.Monitoring
             string unit,
             string description,
             PointValueKind dataType,
+            PointAccess access,
+            PointByteOrder byteOrder,
+            int length,
             int intervalMs,
             ModbusAcquisitionPoint? modbusPoint,
             S7AcquisitionPoint? s7Point,
@@ -24,6 +26,9 @@ namespace Him.Application.Monitoring
             Unit = unit ?? string.Empty;
             Description = description ?? string.Empty;
             DataType = dataType;
+            Access = access;
+            ByteOrder = byteOrder;
+            Length = length;
             IntervalMs = intervalMs;
             ModbusPoint = modbusPoint;
             S7Point = s7Point;
@@ -46,6 +51,12 @@ namespace Him.Application.Monitoring
 
         public string DataTypeText => DataType.ToString();
 
+        public PointAccess Access { get; }
+
+        public PointByteOrder ByteOrder { get; }
+
+        public int Length { get; }
+
         public int IntervalMs { get; }
 
         public ModbusAcquisitionPoint? ModbusPoint { get; }
@@ -53,5 +64,24 @@ namespace Him.Application.Monitoring
         public S7AcquisitionPoint? S7Point { get; }
 
         public PointAlarmRule? AlarmRule { get; }
+
+        public bool CanWrite
+        {
+            get
+            {
+                if (Access != PointAccess.ReadWrite)
+                {
+                    return false;
+                }
+
+                if (ModbusPoint != null)
+                {
+                    return ModbusPoint.RegisterType == ModbusAcquisitionRegisterType.Coil ||
+                           ModbusPoint.RegisterType == ModbusAcquisitionRegisterType.HoldingRegister;
+                }
+
+                return S7Point != null && S7Point.Area != S7AcquisitionArea.Inputs;
+            }
+        }
     }
 }

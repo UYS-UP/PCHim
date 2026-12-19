@@ -23,6 +23,7 @@ namespace Him.Application.Monitoring
         private readonly IConfigPromptService _promptService;
         private readonly ConfigurationWorkspace _workspace;
         private readonly TimeProvider _timeProvider;
+        private readonly IAlarmHistoryDialogService _alarmHistoryDialogService;
         private SynchronizationContext? _uiContext;
         private long _appliedWorkspaceVersion = -1;
         private ProjectJsonConfig? _appliedConfig;
@@ -32,12 +33,14 @@ namespace Him.Application.Monitoring
             IConfigFileService fileService,
             IConfigPromptService promptService,
             ConfigurationWorkspace workspace,
+            IAlarmHistoryDialogService alarmHistoryDialogService,
             TimeProvider? timeProvider = null)
         {
             _permissionService = permissionService ?? throw new ArgumentNullException(nameof(permissionService));
             _fileService = fileService ?? throw new ArgumentNullException(nameof(fileService));
             _promptService = promptService ?? throw new ArgumentNullException(nameof(promptService));
             _workspace = workspace ?? throw new ArgumentNullException(nameof(workspace));
+            _alarmHistoryDialogService = alarmHistoryDialogService ?? throw new ArgumentNullException(nameof(alarmHistoryDialogService));
             _timeProvider = timeProvider ?? TimeProvider.System;
             _uiContext = SynchronizationContext.Current;
         }
@@ -204,7 +207,12 @@ namespace Him.Application.Monitoring
 
                 foreach (var definition in definitions)
                 {
-                    Connections.Add(new ConnectionMonitorTabViewModel(definition, _timeProvider, _uiContext));
+                    Connections.Add(new ConnectionMonitorTabViewModel(
+                        definition,
+                        _timeProvider,
+                        _uiContext,
+                        _alarmHistoryDialogService,
+                        _permissionService));
                 }
 
                 SelectedConnection = Connections.FirstOrDefault();

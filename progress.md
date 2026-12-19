@@ -14,6 +14,7 @@
 - 阶段 10：WPF 设备/采集/报警界面与数据库持久化（待开始）
 - 阶段 11：WPF 系统配置编辑器（基于 JSON 层级的增删查改与文件加载/保存，已完成）
 - 阶段 12：WPF 设备监控界面（连接标签、运行时接入、点位实时值/曲线、报警等级统计、Hex/运行日志，已完成）
+- 阶段 13：监控点位写入、报警确认与报警历史窗口（含 `devices.write` / `alarms.ack` 权限控制，已完成）
 
 ## 阶段 1：Modbus TCP 核心运行时
 
@@ -179,3 +180,30 @@
 - `dotnet test tests/Him.Tests/Him.Tests.csproj`：140 个测试全部通过。
 - `Him.Desktop.exe` 实机 UI 自动化冒烟：登录后进入“设备监控”空状态正常，并可切换回“系统配置”页面。
 - WPF + ScottPlot 渲染冒烟：设备卡片、报警徽标、选中点位曲线、总览曲线与日志布局均可正常加载渲染。
+
+## 阶段 13：点位写入、报警确认与报警历史窗口
+
+### 已完成
+
+- 点位写入：
+  - 新增 `PointWriteCodec`：按数据类型解析 UI 输入（Bool/整数/浮点/String/十六进制 Bytes），生成大端规范字节并按配置 `byteOrder` 转换，支持 Modbus 寄存器拼接与 S7 String 编码。
+  - `MonitoringConnectionSession.WritePointAsync`：Modbus Coil 使用 `WriteSingleCoilAsync`，保持寄存器使用 `WriteMultipleRegistersAsync`（单次上限 123 寄存器，运行时开启写后回读）；S7 使用 `S7WriteItem`（Bit 用 `WriteBit`，数值按字节序转换，String 按 `maxLength+2` 格式编码）；DiscreteInput/InputRegister、S7 Inputs 区域与只读点位禁止写入。
+  - 写入成功后自动执行一次单点读取刷新实时值、趋势与报警；写入失败或输入格式错误时显示错误并保持原值。
+- 报警历史与确认：
+  - `MonitoringConnectionSession` 订阅 `AlarmEngine.AlarmEvent`；标签页维护每个点位的 `AlarmHistory` 与 `PendingAlarmHistory`，处理 Raised/Escalated/Acknowledged/Returned/Cleared，升级时关闭旧记录，确认/清除后从待确认列表移除。
+  - `AlarmHistoryItem` 记录等级、阈值类型、触发值/阈值、触发/确认/恢复/最近变化时间与状态；`StatusText` 区分“活动·待确认 / 活动·已确认 / 已恢复·待确认 / 已清除”。
+  - 点位行报警徽标显示“等级+状态”（如“高·待确认 / 高·已确认”）；选中点位后展开输入框、写入按钮、单读按钮、待确认报警下拉和“报警历史（待确认 N）”按钮。
+  - `AlarmHistoryViewModel` + `AlarmHistoryWindow`：展示点位报警历史，支持确认选中报警、确认全部待确认、刷新；待确认行使用浅红背景标识，窗口按钮/提示根据权限自动禁用或提示。
+- 权限控制：
+  - 写入操作要求 `devices.write`；确认报警要求 `alarms.ack`。点位写入控件、报警历史确认按钮在无权限时禁用并显示权限说明；`WritePointAsync` / `AcknowledgeAlarmAsync` / 报警历史命令入口均再次检查权限，绕过 UI 也会被拒绝并记录运行日志。
+  - 报警历史窗口仍可查看历史；仅确认操作受 `alarms.ack` 限制。
+- 新增/扩展测试：
+  - `MonitoringTests` 新增权限控制测试（无 `devices.write` / `alarms.ack` 时写入与确认被拒绝、按钮状态与权限提示、报警历史窗口打开）。
+  - `MonitoringSessionTests` 集成测试扩展：真实 Modbus 连接 → 自动采集 → 报警历史与待确认下拉数据 → 确认报警（状态与徽标变化）→ 单读 → 写入 250 → 回读显示 → 断开清理；模拟从站支持 0x06 / 0x10 写寄存器与回读。
+
+### 验证结果
+
+- `dotnet build Him.sln`：成功，0 警告，0 错误。
+- `dotnet test tests/Him.Tests/Him.Tests.csproj`：141 个测试全部通过。
+- `Him.Desktop.exe` 实机 UI 自动化冒烟：登录后进入设备监控页正常。
+- WPF 渲染冒烟：选中点位展开区（写入/单读/报警历史/待确认下拉）与报警历史窗口正常加载渲染。

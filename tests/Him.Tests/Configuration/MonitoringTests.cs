@@ -2,6 +2,7 @@ using System.Collections.ObjectModel;
 using Him.Acquisition;
 using Him.Alarms;
 using Him.Application.Configuration;
+using Him.Application.Identity;
 using Him.Application.Monitoring;
 using Him.Application.Permissions;
 using Him.Configuration;
@@ -36,6 +37,7 @@ public class MonitoringTests
                   "name": "温度",
                   "unit": "℃",
                   "description": "炉温",
+                  "access": "ReadWrite",
                   "dataType": "Float32",
                   "byteOrder": "BigEndianWordSwap",
                   "registerType": "HoldingRegister",
@@ -224,6 +226,9 @@ public class MonitoringTests
             "℃",
             "desc",
             PointValueKind.Float32,
+            PointAccess.ReadWrite,
+            PointByteOrder.BigEndian,
+            0,
             500,
             null,
             null,
@@ -424,6 +429,66 @@ public class MonitoringTests
     }
 
     [Test]
+    public async Task Tab_Enforces_Write_And_Ack_Permissions()
+    {
+        var config = JsonConfigLoader.Load(MONITOR_JSON).Config!;
+        var definition = MonitoringConfigProjector.Project(config)[0];
+        var permission = new FakePermissionService();
+        permission.Denied.Add(PermissionCodes.DevicesWrite);
+        permission.Denied.Add(PermissionCodes.AlarmsAck);
+        var dialogs = new FakeAlarmHistoryDialogService();
+        var tab = new ConnectionMonitorTabViewModel(definition, TimeProvider.System, null, dialogs, permission);
+        var point = tab.Devices[0].Points[0];
+        var snapshot = new PointAlarmSnapshot(
+            point.Key,
+            PointAlarmStatus.ActiveUnacknowledged,
+            AlarmLevel.High,
+            AlarmThresholdKind.High,
+            90,
+            80,
+            DateTimeOffset.UtcNow,
+            null,
+            null,
+            true);
+        var alarm = new AlarmHistoryItem(snapshot, DateTimeOffset.UtcNow, AlarmEventType.Raised, point.Name);
+        point.AddAlarmHistory(alarm);
+
+        Assert.That(tab.CanWritePoints, Is.False);
+        Assert.That(tab.CanAcknowledgeAlarms, Is.False);
+        Assert.That(point.CanWrite, Is.False);
+        Assert.That(point.CanWriteNow, Is.False);
+        Assert.That(point.WriteHint, Does.Contain("devices.write"));
+        Assert.That(point.HasPendingAlarmHistory, Is.True);
+
+        point.WriteValueText = "123";
+        await tab.WritePointAsync(point);
+        Assert.That(tab.ErrorMessage, Does.Contain("devices.write"));
+        Assert.That(tab.RuntimeLogs[0], Does.Contain("写入被拒绝"));
+
+        var ackResult = await tab.AcknowledgeAlarmAsync(alarm);
+        Assert.That(ackResult, Is.False);
+        Assert.That(tab.ErrorMessage, Does.Contain("alarms.ack"));
+        Assert.That(point.PendingAlarmHistory, Has.Count.EqualTo(1));
+
+        using var history = new AlarmHistoryViewModel(tab, point);
+        Assert.That(history.CanAcknowledge, Is.False);
+        Assert.That(history.CanAcknowledgeSelected, Is.False);
+        Assert.That(history.CanAcknowledgeAll, Is.False);
+        Assert.That(history.ShowPermissionHint, Is.True);
+        Assert.That(history.PermissionHint, Does.Contain("alarms.ack"));
+
+        await history.AcknowledgeSelectedCommand.ExecuteAsync(null);
+        Assert.That(history.ErrorMessage, Does.Contain("alarms.ack"));
+        await history.AcknowledgeAllCommand.ExecuteAsync(null);
+        Assert.That(history.ErrorMessage, Does.Contain("alarms.ack"));
+        Assert.That(point.PendingAlarmHistory, Has.Count.EqualTo(1));
+
+        tab.OpenAlarmHistory(point);
+        Assert.That(dialogs.Shown, Has.Count.EqualTo(1));
+        Assert.That(dialogs.Shown[0].PointTitle, Does.Contain(point.PointId));
+    }
+
+    [Test]
     public void ConfigEditor_Load_And_Save_Update_Workspace_For_Monitoring()
     {
         var permission = new FakePermissionService();
@@ -439,7 +504,7 @@ public class MonitoringTests
         Assert.That(workspace.SourcePath, Is.EqualTo(files.OpenPath));
         Assert.That(workspace.Version, Is.EqualTo(1));
 
-        var monitor = new MonitoringViewModel(permission, files, prompts, workspace);
+        var monitor = new MonitoringViewModel(permission, files, prompts, workspace, new FakeAlarmHistoryDialogService());
         monitor.Initialize();
         Assert.That(monitor.Connections.Count, Is.EqualTo(2));
 
@@ -459,7 +524,7 @@ public class MonitoringTests
         var files = new FakeFileService();
         var prompts = new FakePromptService();
         var workspace = new ConfigurationWorkspace();
-        var viewModel = new MonitoringViewModel(permission, files, prompts, workspace);
+        var viewModel = new MonitoringViewModel(permission, files, prompts, workspace, new FakeAlarmHistoryDialogService());
         return new TestEnvironment(permission, files, prompts, workspace, viewModel);
     }
 
@@ -494,9 +559,11 @@ public class MonitoringTests
     {
         public bool Allowed { get; set; } = true;
 
+        public HashSet<string> Denied { get; } = new HashSet<string>(StringComparer.Ordinal);
+
         public bool HasPermission(string permissionCode)
         {
-            return Allowed;
+            return Allowed && !Denied.Contains(permissionCode);
         }
 
         public bool IsAuthenticated => true;
@@ -545,6 +612,16 @@ public class MonitoringTests
         public void WriteAllText(string path, string content)
         {
             Content[path] = content;
+        }
+    }
+
+    private sealed class FakeAlarmHistoryDialogService : IAlarmHistoryDialogService
+    {
+        public List<AlarmHistoryViewModel> Shown { get; } = new List<AlarmHistoryViewModel>();
+
+        public void Show(AlarmHistoryViewModel viewModel)
+        {
+            Shown.Add(viewModel);
         }
     }
 

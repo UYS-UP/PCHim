@@ -5,9 +5,12 @@ namespace Him.Tests.Monitoring;
 
 internal sealed class FakeModbusTcpServer : IAsyncDisposable
 {
+    private readonly object _sync = new object();
     private readonly TcpListener _listener;
     private readonly CancellationTokenSource _cts = new();
     private readonly Task _acceptTask;
+    private readonly Dictionary<(byte UnitId, ushort Address), ushort> _holdingRegisters =
+        new Dictionary<(byte UnitId, ushort Address), ushort>();
 
     public FakeModbusTcpServer()
     {
@@ -115,27 +118,71 @@ internal sealed class FakeModbusTcpServer : IAsyncDisposable
         }
     }
 
+    public ushort GetHoldingRegister(byte unitId, ushort address)
+    {
+        lock (_sync)
+        {
+            return _holdingRegisters.TryGetValue((unitId, address), out var value)
+                ? value
+                : RegisterProvider(unitId, address);
+        }
+    }
+
     private byte[] HandlePdu(byte unitId, byte[] pdu)
     {
         var function = pdu[0];
-        if (function != 0x03 && function != 0x04)
+        lock (_sync)
         {
+            if (function == 0x03 || function == 0x04)
+            {
+                var startAddress = (ushort)((pdu[1] << 8) | pdu[2]);
+                var quantity = (ushort)((pdu[3] << 8) | pdu[4]);
+                var response = new byte[2 + quantity * 2];
+                response[0] = function;
+                response[1] = (byte)(quantity * 2);
+                for (var i = 0; i < quantity; i++)
+                {
+                    var address = (ushort)(startAddress + i);
+                    var value = function == 0x03 && _holdingRegisters.TryGetValue((unitId, address), out var stored)
+                        ? stored
+                        : RegisterProvider(unitId, address);
+                    response[2 + i * 2] = (byte)(value >> 8);
+                    response[3 + i * 2] = (byte)value;
+                }
+
+                return response;
+            }
+
+            if (function == 0x06)
+            {
+                var address = (ushort)((pdu[1] << 8) | pdu[2]);
+                var value = (ushort)((pdu[3] << 8) | pdu[4]);
+                _holdingRegisters[(unitId, address)] = value;
+                return (byte[])pdu.Clone();
+            }
+
+            if (function == 0x10)
+            {
+                var startAddress = (ushort)((pdu[1] << 8) | pdu[2]);
+                var quantity = (ushort)((pdu[3] << 8) | pdu[4]);
+                for (var i = 0; i < quantity; i++)
+                {
+                    var value = (ushort)((pdu[6 + i * 2] << 8) | pdu[7 + i * 2]);
+                    _holdingRegisters[(unitId, (ushort)(startAddress + i))] = value;
+                }
+
+                return new[]
+                {
+                    function,
+                    pdu[1],
+                    pdu[2],
+                    pdu[3],
+                    pdu[4]
+                };
+            }
+
             return new[] { (byte)(function | 0x80), (byte)1 };
         }
-
-        var startAddress = (ushort)((pdu[1] << 8) | pdu[2]);
-        var quantity = (ushort)((pdu[3] << 8) | pdu[4]);
-        var response = new byte[2 + quantity * 2];
-        response[0] = function;
-        response[1] = (byte)(quantity * 2);
-        for (var i = 0; i < quantity; i++)
-        {
-            var value = RegisterProvider(unitId, (ushort)(startAddress + i));
-            response[2 + i * 2] = (byte)(value >> 8);
-            response[3 + i * 2] = (byte)value;
-        }
-
-        return response;
     }
 
     private static byte[] BuildResponse(ushort transactionId, byte unitId, byte[] pdu)
