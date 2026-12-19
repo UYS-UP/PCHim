@@ -12,6 +12,7 @@
 - 阶段 8：WPF 登录与权限控制（第一阶段，已完成）
 - 阶段 9：设备离线熔断接入运行时与统一引导层（待开始）
 - 阶段 10：WPF 设备/采集/报警界面与数据库持久化（待开始）
+- 阶段 11：WPF 系统配置编辑器（基于 JSON 层级的增删查改与文件加载/保存，已完成）
 
 ## 阶段 1：Modbus TCP 核心运行时
 
@@ -129,3 +130,23 @@
 - 实现 `ProjectJsonConfig` 到运行时配置/点位描述符的投影与统一引导层。
 - 将 Storage 的 `BatchCommitted` 自动转发到 `AlarmEngine`。
 - 连接管理器、设备采集配置重载与 SQLite/MySQL 持久化接入。
+
+## 阶段 11：WPF 系统配置编辑器
+
+### 已完成
+
+- 新增 `Him.Application.Configuration` 编辑模型：`ConfigurationViewModel`、`ConfigNodeViewModel` 及连接/设备/点位节点 ViewModel（Modbus TCP、Modbus RTU、Modbus ASCII、S7、Modbus 设备、S7 设备、Modbus 点位、S7 点位）、`AlarmThresholdViewModel`、`ConfigNodeFactory`。
+- 配置树严格按 JSON 层级组织：`Project -> Connection -> Device -> Point`；左侧树展示连接协议、设备、点位类型与 ID/名称，右侧按节点类型展示对应 JSON 字段和 JSON 路径提示。
+- 增删查改：支持新建连接（选择协议模板并自动带默认设备）、添加设备、添加点位、确认删除节点（连接/设备级联删除）、搜索过滤（保留匹配节点的父链，清空恢复）、属性面板双向编辑；S7 连接强制只能存在 1 个设备，节点 ID 自动生成且避免重复。
+- 加载：弹出 `OpenFileDialog` 选择 JSON，读取 UTF-8 后复用 `JsonConfigLoader` 解析与 `ProjectJsonConfigValidator` 校验；解析/校验失败显示路径化错误列表且不替换当前编辑内容；有未保存修改时先确认是否覆盖。
+- 保存：弹出 `SaveFileDialog` 选择保存位置（每次保存都弹出），先通过 `ProjectJsonConfigValidator` 校验后写出 UTF-8 无 BOM JSON；阈值非数字或校验失败时阻止保存并显示错误；保存成功后更新当前文件路径、清除未保存标记。
+- 权限：侧边栏新增“系统配置”，页面由 `config.manage` 权限控制；无权限用户进入显示“权限不足”，命令层同样阻止操作。
+- 文件对话框与消息提示抽象为 `IConfigFileService` / `IConfigPromptService`，Desktop 使用 `Microsoft.Win32.OpenFileDialog/SaveFileDialog` 与 `MessageBox` 实现；Application 层 ViewModel 不依赖 WPF。
+- 新增 `ConfigEditorTests` 11 个单元测试：多协议加载与 round-trip 保存、非法 JSON/校验错误不替换树、未保存确认、文件 IO 错误、校验阻止保存、S7/Modbus 节点增删与默认值、阈值解析、搜索过滤、级联删除、权限拒绝。
+
+### 验证结果
+
+- `dotnet build Him.sln`：成功，0 警告，0 错误。
+- `dotnet test tests/Him.Tests/Him.Tests.csproj`：125 个测试全部通过。
+- `Him.Desktop.exe` 实机 UI 自动化冒烟：登录后进入“系统配置”页面正常，无异常退出。
+- WPF 渲染冒烟：四类连接、Modbus/S7 设备与点位详情模板均可加载渲染。

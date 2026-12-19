@@ -10,10 +10,12 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <PackageReference Include="CommunityToolkit.Mvvm" Version="8.4.2" />
     <PackageReference Include="Microsoft.Bcl.TimeProvider" Version="8.0.0" />
   </ItemGroup>
 
   <ItemGroup>
+    <ProjectReference Include="..\Him.Configuration\Him.Configuration.csproj" />
     <ProjectReference Include="..\Him.Persistence\Him.Persistence.csproj" />
   </ItemGroup>
 

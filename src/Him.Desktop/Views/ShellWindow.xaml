@@ -66,6 +66,9 @@
                     <Button Content="权限控制"
                             Style="{StaticResource NavButtonStyle}"
                             Command="{Binding NavigatePermissionCommand}" />
+                    <Button Content="系统配置"
+                            Style="{StaticResource NavButtonStyle}"
+                            Command="{Binding NavigateConfigurationCommand}" />
                 </StackPanel>
             </Border>
 

@@ -1,0 +1,494 @@
+<UserControl x:Class="Him.Desktop.Views.ConfigurationView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:prism="http://prismlibrary.com/"
+             xmlns:configVm="clr-namespace:Him.Application.Configuration;assembly=Him.Application"
+             xmlns:views="clr-namespace:Him.Desktop.Views.Configuration"
+             prism:ViewModelLocator.AutoWireViewModel="True"
+             Background="{StaticResource AppBackgroundBrush}">
+    <UserControl.Resources>
+        <DataTemplate x:Key="PointTreeTemplate">
+            <StackPanel Orientation="Horizontal" Margin="2,2">
+                <Border Background="#EAF4EE" CornerRadius="3" Padding="5,1" Margin="0,0,6,0">
+                    <TextBlock Text="{Binding TypeLabel}" FontSize="11" Foreground="{StaticResource SuccessBrush}" />
+                </Border>
+                <TextBlock Text="{Binding PointId}" FontWeight="SemiBold" />
+                <TextBlock Text="{Binding Name}" Style="{StaticResource SecondaryTextStyle}" Margin="6,0,0,0" VerticalAlignment="Center" />
+            </StackPanel>
+        </DataTemplate>
+
+        <HierarchicalDataTemplate x:Key="DeviceTreeTemplate" ItemsSource="{Binding Points}" ItemTemplate="{StaticResource PointTreeTemplate}">
+            <StackPanel Orientation="Horizontal" Margin="2,2">
+                <Border Background="#E9ECEF" CornerRadius="3" Padding="5,1" Margin="0,0,6,0">
+                    <TextBlock Text="{Binding TypeLabel}" FontSize="11" Foreground="{StaticResource TextSecondaryBrush}" />
+                </Border>
+                <TextBlock Text="{Binding DeviceId}" FontWeight="SemiBold" />
+                <TextBlock Text="{Binding Name}" Style="{StaticResource SecondaryTextStyle}" Margin="6,0,0,0" VerticalAlignment="Center" />
+            </StackPanel>
+        </HierarchicalDataTemplate>
+
+        <HierarchicalDataTemplate x:Key="ConnectionTreeTemplate" ItemsSource="{Binding Devices}" ItemTemplate="{StaticResource DeviceTreeTemplate}">
+            <StackPanel Orientation="Horizontal" Margin="2,2">
+                <Border Background="#E4EDF7" CornerRadius="3" Padding="5,1" Margin="0,0,6,0">
+                    <TextBlock Text="{Binding TypeLabel}" FontSize="11" Foreground="{StaticResource AccentBrush}" />
+                </Border>
+                <TextBlock Text="{Binding ConnectionId}" FontWeight="SemiBold" />
+                <TextBlock Text="{Binding Name}" Style="{StaticResource SecondaryTextStyle}" Margin="6,0,0,0" VerticalAlignment="Center" />
+            </StackPanel>
+        </HierarchicalDataTemplate>
+    </UserControl.Resources>
+
+    <Grid>
+        <Border Style="{StaticResource CardBorderStyle}"
+                HorizontalAlignment="Center"
+                VerticalAlignment="Center"
+                Visibility="{Binding HasPermission, Converter={StaticResource InverseBooleanToVisibilityConverter}}">
+            <StackPanel>
+                <TextBlock Text="权限不足"
+                           Style="{StaticResource TitleTextStyle}"
+                           HorizontalAlignment="Center" />
+                <TextBlock Text="当前账号没有系统配置权限，请联系管理员。"
+                           Style="{StaticResource SecondaryTextStyle}"
+                           Margin="0,10,0,0"
+                           HorizontalAlignment="Center" />
+            </StackPanel>
+        </Border>
+
+        <Grid Margin="20"
+              Visibility="{Binding HasPermission, Converter={StaticResource BooleanToVisibilityConverter}}">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="*" />
+            </Grid.RowDefinitions>
+
+            <Grid Grid.Row="0" Margin="0,0,0,14">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <StackPanel>
+                    <TextBlock Text="系统配置" Style="{StaticResource TitleTextStyle}" />
+                    <TextBlock Text="按 JSON 层级维护项目、连接、设备与点位配置"
+                               Style="{StaticResource SecondaryTextStyle}"
+                               Margin="0,4,0,0" />
+                </StackPanel>
+                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                    <TextBlock Text="当前文件：" Style="{StaticResource SecondaryTextStyle}" VerticalAlignment="Center" />
+                    <TextBlock Text="{Binding CurrentFileText}"
+                               Style="{StaticResource SecondaryTextStyle}"
+                               VerticalAlignment="Center"
+                               MaxWidth="420"
+                               TextTrimming="CharacterEllipsis"
+                               ToolTip="{Binding CurrentFileText}" />
+                    <Border Background="#FFF4D6"
+                            CornerRadius="3"
+                            Padding="6,2"
+                            Margin="10,0,0,0"
+                            Visibility="{Binding IsDirty, Converter={StaticResource BooleanToVisibilityConverter}}">
+                        <TextBlock Text="未保存" Foreground="{StaticResource WarningBrush}" FontSize="12" />
+                    </Border>
+                </StackPanel>
+            </Grid>
+
+            <Border Grid.Row="1" Style="{StaticResource CardBorderStyle}" Padding="10" Margin="0,0,0,14">
+                <WrapPanel Orientation="Horizontal" VerticalAlignment="Center">
+                    <Button Content="加载 JSON"
+                            Style="{StaticResource SecondaryButtonStyle}"
+                            Command="{Binding LoadCommand}"
+                            Margin="0,0,8,0" />
+                    <Button Content="保存 JSON"
+                            Style="{StaticResource PrimaryButtonStyle}"
+                            Command="{Binding SaveCommand}"
+                            Margin="0,0,16,0" />
+                    <ComboBox Width="130"
+                              ItemsSource="{x:Static configVm:ConfigEnumOptions.ConnectionTemplates}"
+                              SelectedItem="{Binding NewConnectionType, Mode=TwoWay}"
+                              Margin="0,0,6,0"
+                              ToolTip="新建连接使用的协议模板" />
+                    <Button Content="+ 连接"
+                            Style="{StaticResource SecondaryButtonStyle}"
+                            Command="{Binding AddConnectionCommand}"
+                            Margin="0,0,6,0" />
+                    <Button Content="+ 设备"
+                            Style="{StaticResource SecondaryButtonStyle}"
+                            Command="{Binding AddDeviceCommand}"
+                            IsEnabled="{Binding CanAddDevice}"
+                            Margin="0,0,6,0"
+                            ToolTip="在当前连接下添加设备（S7 连接仅允许 1 个设备）" />
+                    <Button Content="+ 点位"
+                            Style="{StaticResource SecondaryButtonStyle}"
+                            Command="{Binding AddPointCommand}"
+                            IsEnabled="{Binding CanAddPoint}"
+                            Margin="0,0,16,0"
+                            ToolTip="在当前设备下添加点位" />
+                    <Button Content="删除节点"
+                            Style="{StaticResource DangerButtonStyle}"
+                            Command="{Binding DeleteNodeCommand}"
+                            IsEnabled="{Binding CanDeleteNode}" />
+                </WrapPanel>
+            </Border>
+
+            <Grid Grid.Row="2">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="340" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+
+                <Border Grid.Column="0"
+                        Style="{StaticResource CardBorderStyle}"
+                        Padding="0"
+                        Margin="0,0,14,0">
+                    <Grid>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="*" />
+                        </Grid.RowDefinitions>
+                        <Border Grid.Row="0"
+                                Background="{StaticResource SurfaceAltBrush}"
+                                BorderBrush="{StaticResource BorderBrush}"
+                                BorderThickness="0,0,0,1"
+                                Padding="12,8">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Text="配置层级" Style="{StaticResource SectionTitleStyle}" VerticalAlignment="Center" />
+                                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                                    <TextBlock Text="搜索" Style="{StaticResource SecondaryTextStyle}" VerticalAlignment="Center" Margin="0,0,6,0" />
+                                    <TextBox Width="130"
+                                             Text="{Binding SearchText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                             ToolTip="按连接、设备、点位的 ID 或名称过滤树节点" />
+                                </StackPanel>
+                            </Grid>
+                        </Border>
+                        <TreeView Grid.Row="1"
+                                  ItemsSource="{Binding Connections}"
+                                  ItemTemplate="{StaticResource ConnectionTreeTemplate}"
+                                  BorderThickness="0"
+                                  Background="Transparent"
+                                  Padding="4">
+                            <TreeView.ItemContainerStyle>
+                                <Style TargetType="TreeViewItem" BasedOn="{StaticResource {x:Type TreeViewItem}}">
+                                    <Setter Property="IsSelected" Value="{Binding IsSelected, Mode=TwoWay}" />
+                                    <Setter Property="IsExpanded" Value="{Binding IsExpanded, Mode=TwoWay}" />
+                                    <Setter Property="Visibility" Value="{Binding IsVisible, Converter={StaticResource BooleanToVisibilityConverter}}" />
+                                    <Setter Property="Padding" Value="1,3" />
+                                </Style>
+                            </TreeView.ItemContainerStyle>
+                        </TreeView>
+                    </Grid>
+                </Border>
+
+                <Border Grid.Column="1" Style="{StaticResource CardBorderStyle}" Padding="0">
+                    <Grid>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="*" />
+                            <RowDefinition Height="Auto" />
+                        </Grid.RowDefinitions>
+
+                        <Grid Grid.Row="0">
+                            <TextBlock Text="暂无选中节点。请在左侧选择节点，或点击“+ 连接”/“加载 JSON”开始配置。"
+                                       Style="{StaticResource SecondaryTextStyle}"
+                                       HorizontalAlignment="Center"
+                                       VerticalAlignment="Center"
+                                       TextWrapping="Wrap"
+                                       Visibility="{Binding HasSelectedNode, Converter={StaticResource InverseBooleanToVisibilityConverter}}" />
+                            <ScrollViewer VerticalScrollBarVisibility="Auto"
+                                          Visibility="{Binding HasSelectedNode, Converter={StaticResource BooleanToVisibilityConverter}}">
+                                <ContentControl Content="{Binding SelectedNode}" Margin="16">
+                                    <ContentControl.Resources>
+                                        <DataTemplate DataType="{x:Type configVm:ModbusTcpConnectionNodeViewModel}">
+                                            <StackPanel>
+                                                <TextBlock Text="Modbus TCP 连接" Style="{StaticResource TitleTextStyle}" />
+                                                <TextBlock Text="JSON 路径：connections[] → type=&quot;modbusTcp&quot;"
+                                                           Style="{StaticResource SecondaryTextStyle}"
+                                                           Margin="0,4,0,2" />
+                                                <TextBlock Text="网络参数" Style="{StaticResource FormSectionTitleStyle}" />
+                                                <Grid>
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="*" />
+                                                        <ColumnDefinition Width="16" />
+                                                        <ColumnDefinition Width="*" />
+                                                    </Grid.ColumnDefinitions>
+                                                    <StackPanel Grid.Column="0">
+                                                        <TextBlock Text="Host *" Style="{StaticResource FormLabelStyle}" />
+                                                        <TextBox Text="{Binding Host, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
+                                                    </StackPanel>
+                                                    <StackPanel Grid.Column="2">
+                                                        <TextBlock Text="Port" Style="{StaticResource FormLabelStyle}" />
+                                                        <TextBox Text="{Binding Port, Mode=TwoWay}" />
+                                                    </StackPanel>
+                                                </Grid>
+                                                <views:ConnectionCommonFieldsView />
+                                            </StackPanel>
+                                        </DataTemplate>
+
+                                        <DataTemplate DataType="{x:Type configVm:ModbusSerialConnectionNodeViewModel}">
+                                            <StackPanel>
+                                                <TextBlock Text="{Binding TypeLabel}" Style="{StaticResource TitleTextStyle}" />
+                                                <TextBlock Text="JSON 路径：connections[] → type=&quot;modbusRtu&quot; 或 &quot;modbusAscii&quot;"
+                                                           Style="{StaticResource SecondaryTextStyle}"
+                                                           Margin="0,4,0,2" />
+                                                <TextBlock Text="串口参数" Style="{StaticResource FormSectionTitleStyle}" />
+                                                <Grid>
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="*" />
+                                                        <ColumnDefinition Width="16" />
+                                                        <ColumnDefinition Width="*" />
+                                                    </Grid.ColumnDefinitions>
+                                                    <StackPanel Grid.Column="0">
+                                                        <TextBlock Text="串口名 (portName) *" Style="{StaticResource FormLabelStyle}" />
+                                                        <TextBox Text="{Binding PortName, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
+                                                    </StackPanel>
+                                                    <StackPanel Grid.Column="2">
+                                                        <TextBlock Text="波特率 (baudRate)" Style="{StaticResource FormLabelStyle}" />
+                                                        <TextBox Text="{Binding BaudRate, Mode=TwoWay}" />
+                                                    </StackPanel>
+                                                </Grid>
+                                                <Grid>
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="*" />
+                                                        <ColumnDefinition Width="16" />
+                                                        <ColumnDefinition Width="*" />
+                                                    </Grid.ColumnDefinitions>
+                                                    <StackPanel Grid.Column="0">
+                                                        <TextBlock Text="校验位 (parity)" Style="{StaticResource FormLabelStyle}" />
+                                                        <ComboBox ItemsSource="{x:Static configVm:ConfigEnumOptions.SerialParity}"
+                                                                  SelectedItem="{Binding Parity, Mode=TwoWay}" />
+                                                    </StackPanel>
+                                                    <StackPanel Grid.Column="2">
+                                                        <TextBlock Text="数据位 (dataBits)" Style="{StaticResource FormLabelStyle}" />
+                                                        <TextBox Text="{Binding DataBits, Mode=TwoWay}" />
+                                                    </StackPanel>
+                                                </Grid>
+                                                <Grid>
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="*" />
+                                                        <ColumnDefinition Width="16" />
+                                                        <ColumnDefinition Width="*" />
+                                                    </Grid.ColumnDefinitions>
+                                                    <StackPanel Grid.Column="0">
+                                                        <TextBlock Text="停止位 (stopBits)" Style="{StaticResource FormLabelStyle}" />
+                                                        <ComboBox ItemsSource="{x:Static configVm:ConfigEnumOptions.SerialStopBits}"
+                                                                  SelectedItem="{Binding StopBits, Mode=TwoWay}" />
+                                                    </StackPanel>
+                                                    <StackPanel Grid.Column="2">
+                                                        <TextBlock Text="流控 (handshake)" Style="{StaticResource FormLabelStyle}" />
+                                                        <ComboBox ItemsSource="{x:Static configVm:ConfigEnumOptions.SerialHandshake}"
+                                                                  SelectedItem="{Binding Handshake, Mode=TwoWay}" />
+                                                    </StackPanel>
+                                                </Grid>
+                                                <CheckBox Content="启用 RTS (rtsEnable)"
+                                                          IsChecked="{Binding RtsEnable, Mode=TwoWay}"
+                                                          Margin="0,10,0,2" />
+                                                <Grid>
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="*" />
+                                                        <ColumnDefinition Width="16" />
+                                                        <ColumnDefinition Width="*" />
+                                                    </Grid.ColumnDefinitions>
+                                                    <StackPanel Grid.Column="0">
+                                                        <TextBlock Text="读取切片超时 (readSliceTimeoutMs)" Style="{StaticResource FormLabelStyle}" />
+                                                        <TextBox Text="{Binding ReadSliceTimeoutMs, Mode=TwoWay}" />
+                                                    </StackPanel>
+                                                    <StackPanel Grid.Column="2">
+                                                        <TextBlock Text="帧静默超时 (interFrameSilenceTimeoutMs)" Style="{StaticResource FormLabelStyle}" />
+                                                        <TextBox Text="{Binding InterFrameSilenceTimeoutMs, Mode=TwoWay}" />
+                                                    </StackPanel>
+                                                </Grid>
+                                                <StackPanel>
+                                                    <TextBlock Text="残帧超时 (residualFrameTimeoutMs)" Style="{StaticResource FormLabelStyle}" />
+                                                    <TextBox Text="{Binding ResidualFrameTimeoutMs, Mode=TwoWay}" Width="180" HorizontalAlignment="Left" />
+                                                </StackPanel>
+                                                <views:ConnectionCommonFieldsView />
+                                            </StackPanel>
+                                        </DataTemplate>
+
+                                        <DataTemplate DataType="{x:Type configVm:S7ConnectionNodeViewModel}">
+                                            <StackPanel>
+                                                <TextBlock Text="S7-1500 连接" Style="{StaticResource TitleTextStyle}" />
+                                                <TextBlock Text="JSON 路径：connections[] → type=&quot;s7&quot;"
+                                                           Style="{StaticResource SecondaryTextStyle}"
+                                                           Margin="0,4,0,2" />
+                                                <TextBlock Text="PLC 参数" Style="{StaticResource FormSectionTitleStyle}" />
+                                                <Grid>
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="*" />
+                                                        <ColumnDefinition Width="16" />
+                                                        <ColumnDefinition Width="*" />
+                                                    </Grid.ColumnDefinitions>
+                                                    <StackPanel Grid.Column="0">
+                                                        <TextBlock Text="Host *" Style="{StaticResource FormLabelStyle}" />
+                                                        <TextBox Text="{Binding Host, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
+                                                    </StackPanel>
+                                                    <StackPanel Grid.Column="2">
+                                                        <TextBlock Text="Port" Style="{StaticResource FormLabelStyle}" />
+                                                        <TextBox Text="{Binding Port, Mode=TwoWay}" />
+                                                    </StackPanel>
+                                                </Grid>
+                                                <Grid>
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="*" />
+                                                        <ColumnDefinition Width="16" />
+                                                        <ColumnDefinition Width="*" />
+                                                    </Grid.ColumnDefinitions>
+                                                    <StackPanel Grid.Column="0">
+                                                        <TextBlock Text="Rack (0-7)" Style="{StaticResource FormLabelStyle}" />
+                                                        <TextBox Text="{Binding Rack, Mode=TwoWay}" />
+                                                    </StackPanel>
+                                                    <StackPanel Grid.Column="2">
+                                                        <TextBlock Text="Slot (0-31)" Style="{StaticResource FormLabelStyle}" />
+                                                        <TextBox Text="{Binding Slot, Mode=TwoWay}" />
+                                                    </StackPanel>
+                                                </Grid>
+                                                <Grid>
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="*" />
+                                                        <ColumnDefinition Width="16" />
+                                                        <ColumnDefinition Width="*" />
+                                                    </Grid.ColumnDefinitions>
+                                                    <StackPanel Grid.Column="0">
+                                                        <TextBlock Text="连接类型 (connectionType)" Style="{StaticResource FormLabelStyle}" />
+                                                        <ComboBox ItemsSource="{x:Static configVm:ConfigEnumOptions.S7ConnectionType}"
+                                                                  SelectedItem="{Binding ConnectionType, Mode=TwoWay}" />
+                                                    </StackPanel>
+                                                    <StackPanel Grid.Column="2">
+                                                        <TextBlock Text="本地 TSAP (localTsap)" Style="{StaticResource FormLabelStyle}" />
+                                                        <TextBox Text="{Binding LocalTsap, Mode=TwoWay}" />
+                                                    </StackPanel>
+                                                </Grid>
+                                                <Grid>
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="*" />
+                                                        <ColumnDefinition Width="16" />
+                                                        <ColumnDefinition Width="*" />
+                                                    </Grid.ColumnDefinitions>
+                                                    <StackPanel Grid.Column="0">
+                                                        <TextBlock Text="握手超时 (handshakeTimeoutMs)" Style="{StaticResource FormLabelStyle}" />
+                                                        <TextBox Text="{Binding HandshakeTimeoutMs, Mode=TwoWay}" />
+                                                    </StackPanel>
+                                                    <StackPanel Grid.Column="2">
+                                                        <TextBlock Text="请求 PDU 大小 (requestedPduSize)" Style="{StaticResource FormLabelStyle}" />
+                                                        <TextBox Text="{Binding RequestedPduSize, Mode=TwoWay}" />
+                                                    </StackPanel>
+                                                </Grid>
+                                                <views:ConnectionCommonFieldsView />
+                                            </StackPanel>
+                                        </DataTemplate>
+
+                                        <DataTemplate DataType="{x:Type configVm:ModbusDeviceNodeViewModel}">
+                                            <StackPanel>
+                                                <TextBlock Text="Modbus 设备" Style="{StaticResource TitleTextStyle}" />
+                                                <TextBlock Text="JSON 路径：connections[].devices[]"
+                                                           Style="{StaticResource SecondaryTextStyle}"
+                                                           Margin="0,4,0,2" />
+                                                <TextBlock Text="Modbus 参数" Style="{StaticResource FormSectionTitleStyle}" />
+                                                <StackPanel>
+                                                    <TextBlock Text="从站地址 (unitId，1-247)" Style="{StaticResource FormLabelStyle}" />
+                                                    <TextBox Text="{Binding UnitId, Mode=TwoWay}" Width="180" HorizontalAlignment="Left" />
+                                                </StackPanel>
+                                                <views:DeviceCommonFieldsView />
+                                            </StackPanel>
+                                        </DataTemplate>
+
+                                        <DataTemplate DataType="{x:Type configVm:S7DeviceNodeViewModel}">
+                                            <StackPanel>
+                                                <TextBlock Text="S7 设备" Style="{StaticResource TitleTextStyle}" />
+                                                <TextBlock Text="JSON 路径：connections[].devices[]"
+                                                           Style="{StaticResource SecondaryTextStyle}"
+                                                           Margin="0,4,0,2" />
+                                                <views:DeviceCommonFieldsView />
+                                            </StackPanel>
+                                        </DataTemplate>
+
+                                        <DataTemplate DataType="{x:Type configVm:ModbusPointNodeViewModel}">
+                                            <StackPanel>
+                                                <TextBlock Text="Modbus 点位" Style="{StaticResource TitleTextStyle}" />
+                                                <TextBlock Text="JSON 路径：connections[].devices[].points[] → type=&quot;modbus&quot;"
+                                                           Style="{StaticResource SecondaryTextStyle}"
+                                                           Margin="0,4,0,2" />
+                                                <TextBlock Text="寄存器地址" Style="{StaticResource FormSectionTitleStyle}" />
+                                                <Grid>
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="*" />
+                                                        <ColumnDefinition Width="16" />
+                                                        <ColumnDefinition Width="*" />
+                                                    </Grid.ColumnDefinitions>
+                                                    <StackPanel Grid.Column="0">
+                                                        <TextBlock Text="寄存器类型 (registerType)" Style="{StaticResource FormLabelStyle}" />
+                                                        <ComboBox ItemsSource="{x:Static configVm:ConfigEnumOptions.ModbusRegisterType}"
+                                                                  SelectedItem="{Binding RegisterType, Mode=TwoWay}" />
+                                                    </StackPanel>
+                                                    <StackPanel Grid.Column="2">
+                                                        <TextBlock Text="起始地址 (address，0-65535)" Style="{StaticResource FormLabelStyle}" />
+                                                        <TextBox Text="{Binding Address, Mode=TwoWay}" />
+                                                    </StackPanel>
+                                                </Grid>
+                                                <views:PointCommonFieldsView />
+                                            </StackPanel>
+                                        </DataTemplate>
+
+                                        <DataTemplate DataType="{x:Type configVm:S7PointNodeViewModel}">
+                                            <StackPanel>
+                                                <TextBlock Text="S7 点位" Style="{StaticResource TitleTextStyle}" />
+                                                <TextBlock Text="JSON 路径：connections[].devices[].points[] → type=&quot;s7&quot;"
+                                                           Style="{StaticResource SecondaryTextStyle}"
+                                                           Margin="0,4,0,2" />
+                                                <TextBlock Text="PLC 地址" Style="{StaticResource FormSectionTitleStyle}" />
+                                                <Grid>
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="*" />
+                                                        <ColumnDefinition Width="16" />
+                                                        <ColumnDefinition Width="*" />
+                                                    </Grid.ColumnDefinitions>
+                                                    <StackPanel Grid.Column="0">
+                                                        <TextBlock Text="区域 (area)" Style="{StaticResource FormLabelStyle}" />
+                                                        <ComboBox ItemsSource="{x:Static configVm:ConfigEnumOptions.S7Area}"
+                                                                  SelectedItem="{Binding Area, Mode=TwoWay}" />
+                                                    </StackPanel>
+                                                    <StackPanel Grid.Column="2">
+                                                        <TextBlock Text="DB 号 (dbNumber)" Style="{StaticResource FormLabelStyle}" />
+                                                        <TextBox Text="{Binding DbNumber, Mode=TwoWay}" />
+                                                    </StackPanel>
+                                                </Grid>
+                                                <Grid>
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="*" />
+                                                        <ColumnDefinition Width="16" />
+                                                        <ColumnDefinition Width="*" />
+                                                    </Grid.ColumnDefinitions>
+                                                    <StackPanel Grid.Column="0">
+                                                        <TextBlock Text="字节偏移 (byteOffset)" Style="{StaticResource FormLabelStyle}" />
+                                                        <TextBox Text="{Binding ByteOffset, Mode=TwoWay}" />
+                                                    </StackPanel>
+                                                    <StackPanel Grid.Column="2">
+                                                        <TextBlock Text="位偏移 (bitOffset，0-7)" Style="{StaticResource FormLabelStyle}" />
+                                                        <TextBox Text="{Binding BitOffset, Mode=TwoWay}" />
+                                                    </StackPanel>
+                                                </Grid>
+                                                <views:PointCommonFieldsView />
+                                            </StackPanel>
+                                        </DataTemplate>
+                                    </ContentControl.Resources>
+                                </ContentControl>
+                            </ScrollViewer>
+                        </Grid>
+
+                        <Border Grid.Row="1"
+                                Background="#FAFBFC"
+                                BorderBrush="{StaticResource BorderBrush}"
+                                BorderThickness="0,1,0,0"
+                                Padding="14,8">
+                            <StackPanel>
+                                <TextBlock Text="{Binding ErrorMessage}" Style="{StaticResource ErrorTextStyle}" />
+                                <TextBlock Text="{Binding StatusMessage}" Style="{StaticResource SuccessTextStyle}" Margin="0,4,0,0" />
+                            </StackPanel>
+                        </Border>
+                    </Grid>
+                </Border>
+            </Grid>
+        </Grid>
+    </Grid>
+</UserControl>

@@ -59,6 +59,12 @@ namespace Him.Desktop.ViewModels
         }
 
         [RelayCommand]
+        private void NavigateConfiguration()
+        {
+            _regionManager.RequestNavigate(RegionNames.ContentRegion, nameof(Views.ConfigurationView));
+        }
+
+        [RelayCommand]
         private async Task LogoutAsync()
         {
             await _authService.LogoutAsync();

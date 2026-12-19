@@ -19,6 +19,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\Him.Application\Him.Application.csproj" />
+    <ProjectReference Include="..\Him.Configuration\Him.Configuration.csproj" />
     <ProjectReference Include="..\Him.Persistence\Him.Persistence.csproj" />
   </ItemGroup>
 

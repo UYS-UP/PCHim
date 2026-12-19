@@ -305,6 +305,16 @@ Him.S7
 - 工业灰白主题：`Themes/Colors.xaml`（灰白背景、钢蓝强调色、红/绿状态色）+ `Themes/Controls.xaml`（扁平按钮、紧凑 DataGrid、输入框、卡片容器），正文使用 Microsoft YaHei UI / Segoe UI。
 - 权限页面一屏布局：左侧用户 DataGrid，右侧用户/权限编辑面板，顶部操作按钮，底部提示。
 
+### 系统配置编辑器
+
+- `Him.Application.Configuration` 不依赖 WPF：`ConfigurationViewModel` 管理 `ObservableCollection<ConnectionNodeViewModel>`、选中节点、搜索、权限、未保存状态和加载/保存/添加/删除命令。
+- 节点 ViewModel 每个类型独立文件，直接对应 JSON 配置对象：连接公共字段 + 协议字段（`ModbusTcpConnectionNodeViewModel` / `ModbusSerialConnectionNodeViewModel` / `S7ConnectionNodeViewModel`），设备（`ModbusDeviceNodeViewModel` / `S7DeviceNodeViewModel`），点位（`ModbusPointNodeViewModel` / `S7PointNodeViewModel`）；`AlarmThresholdViewModel` 保存阈值文本与等级，空文本表示未配置。
+- `ConfigNodeFactory` 负责 `ProjectJsonConfig <-> 节点树` 映射与默认模板：新建连接自动创建默认设备（Modbus 选下一个可用 UnitId，S7 自动 1 个设备），新建设备/点位自动生成不重复 ID；`ToJsonConfig()` 在保存前统一校验。
+- 配置页 `ConfigurationView`：左侧 TreeView 通过显式分级 `HierarchicalDataTemplate` 渲染三层节点，`TreeViewItem` 的 `IsSelected/IsExpanded/IsVisible` 绑定节点属性；右侧 `ContentControl` 通过按具体节点类型的 `DataTemplate` 切换编辑器，公共片段复用 `ConnectionCommonFieldsView` / `DeviceCommonFieldsView` / `PointCommonFieldsView`。
+- 文件交互边界：`IConfigFileService`（打开/保存 JSON 对话框、UTF-8 读写）与 `IConfigPromptService`（确认/错误提示）由 Desktop 实现；加载使用 `JsonConfigLoader`，保存使用 `ProjectJsonConfigValidator` + `JsonConfigSerializer`；阈值非数字或配置校验失败不弹出保存对话框、不写文件。
+- 搜索通过节点 `Matches` 与递归 `ApplyFilter` 实现：保留匹配节点及其祖先路径，匹配父节点时其子节点全部可见，清空搜索恢复完整树；节点属性变化标记 `IsDirty`（忽略选择/展开/可见性变化），界面显示“未保存”标记。
+- 权限不足时 `ConfigurationViewModel.Initialize()` 清空编辑树并阻止全部命令；Desktop 注册 `ConfigFileService`、`ConfigPromptService`，并导航注册 `ConfigurationView`。
+
 ## 13. 当前限制
 
 - 单在途请求，未实现多请求流水线。
@@ -312,7 +322,7 @@ Him.S7
 - 设备离线门控/重试熔断尚未接入 Modbus/S7 连接运行时的每次操作入口；`DeviceHealthJsonConfig` 字段与校验已准备。
 - 报警引擎与存储尚未由统一引导层自动串联（当前通过 `BatchCommitted` 事件或手动转发衔接）。
 - WPF 用户/权限数据当前为内存模拟仓储，尚未接入 SQLite/MySQL；应用异常退出时在线状态不会自动清理，后续可加会话超时/启动重置。
-- WPF 第一阶段仅实现登录和权限控制导航，设备/采集/报警/报文监视界面尚未接入。
+- WPF 当前实现登录、权限控制与系统配置编辑器，设备/采集/报警/报文监视界面尚未接入；配置编辑器当前只完成 JSON 文件级的加载、校验、编辑与保存，尚未把编辑结果热重载到运行中的连接/采集服务。
 - 无连接管理器；Modbus/S7 现有运行时配置仍由代码构造，后续从 JSON 配置投影生成。
 - 未实现句柄/租约。
 - 串口 RTS 目前通过 `SerialPortConfig.RtsEnable` 在打开时设置，未提供运行时动态切换接口。

@@ -1,5 +1,6 @@
 using System;
 using System.Windows;
+using Him.Application.Configuration;
 using Him.Application.Identity;
 using Him.Application.Permissions;
 using Him.Application.Security;
@@ -39,13 +40,17 @@ namespace Him.Desktop
             containerRegistry.RegisterSingleton<IUserManagementService, UserManagementService>();
             containerRegistry.RegisterSingleton<IPermissionService, PermissionService>();
             containerRegistry.RegisterSingleton<IDialogPromptService, DialogPromptService>();
+            containerRegistry.RegisterSingleton<IConfigFileService, ConfigFileService>();
+            containerRegistry.RegisterSingleton<IConfigPromptService, ConfigPromptService>();
 
             ViewModelLocationProvider.Register<LoginView, LoginViewModel>();
             ViewModelLocationProvider.Register<PermissionView, PermissionViewModel>();
+            ViewModelLocationProvider.Register<ConfigurationView, ConfigurationViewModel>();
             ViewModelLocationProvider.Register<ShellWindow, ShellViewModel>();
 
             containerRegistry.RegisterForNavigation<LoginView>();
             containerRegistry.RegisterForNavigation<PermissionView>();
+            containerRegistry.RegisterForNavigation<ConfigurationView>();
         }
 
         protected override void OnExit(ExitEventArgs e)

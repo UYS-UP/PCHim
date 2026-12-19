@@ -1,0 +1,43 @@
+<UserControl x:Class="Him.Desktop.Views.Configuration.DeviceCommonFieldsView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <StackPanel>
+        <TextBlock Text="设备信息" Style="{StaticResource FormSectionTitleStyle}" />
+        <Grid>
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="16" />
+                <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
+            <StackPanel Grid.Column="0">
+                <TextBlock Text="设备 ID (deviceId) *" Style="{StaticResource FormLabelStyle}" />
+                <TextBox Text="{Binding DeviceId, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
+            </StackPanel>
+            <StackPanel Grid.Column="2">
+                <TextBlock Text="设备名称 (name)" Style="{StaticResource FormLabelStyle}" />
+                <TextBox Text="{Binding Name, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
+            </StackPanel>
+        </Grid>
+
+        <TextBlock Text="设备健康 (health)" Style="{StaticResource FormSectionTitleStyle}" />
+        <Grid>
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="16" />
+                <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
+            <StackPanel Grid.Column="0">
+                <TextBlock Text="失败重试次数 (retryCount)" Style="{StaticResource FormLabelStyle}" />
+                <TextBox Text="{Binding RetryCount, Mode=TwoWay}" />
+            </StackPanel>
+            <StackPanel Grid.Column="2">
+                <TextBlock Text="离线阈值 (offlineThreshold)" Style="{StaticResource FormLabelStyle}" />
+                <TextBox Text="{Binding OfflineThreshold, Mode=TwoWay}" />
+            </StackPanel>
+        </Grid>
+        <StackPanel>
+            <TextBlock Text="离线探测间隔 (offlineProbeIntervalMs)" Style="{StaticResource FormLabelStyle}" />
+            <TextBox Text="{Binding OfflineProbeIntervalMs, Mode=TwoWay}" Width="180" HorizontalAlignment="Left" />
+        </StackPanel>
+    </StackPanel>
+</UserControl>

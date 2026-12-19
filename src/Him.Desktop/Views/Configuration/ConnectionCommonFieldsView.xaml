@@ -1,0 +1,79 @@
+<UserControl x:Class="Him.Desktop.Views.Configuration.ConnectionCommonFieldsView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <StackPanel>
+        <TextBlock Text="基础参数" Style="{StaticResource FormSectionTitleStyle}" />
+        <Grid>
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="16" />
+                <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
+            <StackPanel Grid.Column="0">
+                <TextBlock Text="连接 ID (connectionId) *" Style="{StaticResource FormLabelStyle}" />
+                <TextBox Text="{Binding ConnectionId, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
+            </StackPanel>
+            <StackPanel Grid.Column="2">
+                <TextBlock Text="连接名称 (name)" Style="{StaticResource FormLabelStyle}" />
+                <TextBox Text="{Binding Name, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
+            </StackPanel>
+        </Grid>
+        <Grid>
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="16" />
+                <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
+            <StackPanel Grid.Column="0">
+                <TextBlock Text="连接超时 (connectTimeoutMs)" Style="{StaticResource FormLabelStyle}" />
+                <TextBox Text="{Binding ConnectTimeoutMs, Mode=TwoWay}" />
+            </StackPanel>
+            <StackPanel Grid.Column="2">
+                <TextBlock Text="请求超时 (requestTimeoutMs)" Style="{StaticResource FormLabelStyle}" />
+                <TextBox Text="{Binding RequestTimeoutMs, Mode=TwoWay}" />
+            </StackPanel>
+        </Grid>
+        <Grid>
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="16" />
+                <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
+            <StackPanel Grid.Column="0">
+                <TextBlock Text="高优先级队列 (highPriorityQueueCapacity)" Style="{StaticResource FormLabelStyle}" />
+                <TextBox Text="{Binding HighPriorityQueueCapacity, Mode=TwoWay}" />
+            </StackPanel>
+            <StackPanel Grid.Column="2">
+                <TextBlock Text="普通优先级队列 (normalPriorityQueueCapacity)" Style="{StaticResource FormLabelStyle}" />
+                <TextBox Text="{Binding NormalPriorityQueueCapacity, Mode=TwoWay}" />
+            </StackPanel>
+        </Grid>
+        <CheckBox Content="写操作后回读校验 (enableWriteReadBack)"
+                  IsChecked="{Binding EnableWriteReadBack, Mode=TwoWay}"
+                  Margin="0,10,0,2" />
+
+        <TextBlock Text="自动重连 (autoReconnect)" Style="{StaticResource FormSectionTitleStyle}" />
+        <CheckBox Content="启用自动重连 (enabled)"
+                  IsChecked="{Binding AutoReconnectEnabled, Mode=TwoWay}"
+                  Margin="0,0,0,2" />
+        <Grid>
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="16" />
+                <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
+            <StackPanel Grid.Column="0">
+                <TextBlock Text="初始延迟 (initialDelayMs)" Style="{StaticResource FormLabelStyle}" />
+                <TextBox Text="{Binding AutoReconnectInitialDelayMs, Mode=TwoWay}" />
+            </StackPanel>
+            <StackPanel Grid.Column="2">
+                <TextBlock Text="最大延迟 (maxDelayMs)" Style="{StaticResource FormLabelStyle}" />
+                <TextBox Text="{Binding AutoReconnectMaxDelayMs, Mode=TwoWay}" />
+            </StackPanel>
+        </Grid>
+        <StackPanel>
+            <TextBlock Text="最大尝试次数 (maxAttempts)" Style="{StaticResource FormLabelStyle}" />
+            <TextBox Text="{Binding AutoReconnectMaxAttempts, Mode=TwoWay}" Width="180" HorizontalAlignment="Left" />
+        </StackPanel>
+    </StackPanel>
+</UserControl>
