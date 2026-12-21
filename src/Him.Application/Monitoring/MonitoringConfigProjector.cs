@@ -166,7 +166,9 @@ namespace Him.Application.Monitoring
                 intervalMs,
                 modbusPoint,
                 s7Point,
-                BuildAlarmRule(key, point.Alarm));
+                BuildAlarmRule(key, point.Alarm),
+                point.History?.Enabled ?? true,
+                point.History?.IntervalMs ?? 1000);
         }
 
         private static PointAlarmRule? BuildAlarmRule(PointKey key, AlarmJsonConfig? alarm)

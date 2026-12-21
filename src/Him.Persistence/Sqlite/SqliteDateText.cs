@@ -31,6 +31,11 @@ namespace Him.Persistence.Sqlite
             return DateTime.SpecifyKind(parsed, DateTimeKind.Utc);
         }
 
+        public static long ToUnixMilliseconds(DateTime value)
+        {
+            return new DateTimeOffset(NormalizeUtc(value)).ToUnixTimeMilliseconds();
+        }
+
         public static DateTime NormalizeUtc(DateTime value)
         {
             if (value.Kind == DateTimeKind.Utc)

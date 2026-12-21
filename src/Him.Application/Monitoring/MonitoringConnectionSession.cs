@@ -20,6 +20,9 @@ namespace Him.Application.Monitoring
 
         private readonly MonitoringConnectionDefinition _definition;
         private readonly TimeProvider _timeProvider;
+        private readonly IPointHistoryPersistenceService? _pointHistoryPersistence;
+        private readonly Dictionary<PointKey, MonitoringPointDefinition> _pointDefinitions =
+            new Dictionary<PointKey, MonitoringPointDefinition>();
         private readonly MonitoringLogSink _logSink;
         private readonly TrafficLogHub _trafficHub;
         private MonitoringRuntime? _runtime;
@@ -35,10 +38,17 @@ namespace Him.Application.Monitoring
 
         public MonitoringConnectionSession(
             MonitoringConnectionDefinition definition,
-            TimeProvider? timeProvider = null)
+            TimeProvider? timeProvider = null,
+            IPointHistoryPersistenceService? pointHistoryPersistence = null)
         {
             _definition = definition ?? throw new ArgumentNullException(nameof(definition));
             _timeProvider = timeProvider ?? TimeProvider.System;
+            _pointHistoryPersistence = pointHistoryPersistence;
+            foreach (var point in definition.Points)
+            {
+                _pointDefinitions[point.Key] = point;
+            }
+
             _logSink = new MonitoringLogSink(_timeProvider);
             _trafficHub = new TrafficLogHub(_timeProvider, 256);
             _logSink.EntryAdded += OnLogEntryAdded;
@@ -352,6 +362,19 @@ namespace Him.Application.Monitoring
             catch (Exception ex)
             {
                 _logSink.Write(LogLevel.Error, "监控", "样本提交事件处理异常", ex);
+            }
+
+            var pointHistory = _pointHistoryPersistence;
+            if (pointHistory != null)
+            {
+                foreach (var sample in batch.Samples)
+                {
+                    var key = new PointKey(sample.ConnectionId, sample.DeviceId, sample.PointId);
+                    if (_pointDefinitions.TryGetValue(key, out var definition))
+                    {
+                        pointHistory.Enqueue(sample, definition);
+                    }
+                }
             }
 
             var alarm = _alarm;

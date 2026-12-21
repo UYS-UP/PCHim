@@ -204,6 +204,8 @@ namespace Him.Configuration
 
         public AcquisitionJsonConfig? Acquisition { get; set; } = new AcquisitionJsonConfig();
 
+        public PointHistoryJsonConfig? History { get; set; } = new PointHistoryJsonConfig();
+
         public AlarmJsonConfig? Alarm { get; set; } = new AlarmJsonConfig();
     }
 

@@ -420,7 +420,50 @@ Him.S7
 - `PersistenceCleanupService`：启动时立即执行一次清理，之后按 `cleanupIntervalHours` 循环；计算 `cutoff = UtcNow - retentionDays`，调用报警历史与操作日志仓储按天删除并记录删除数量日志。
 - 退出顺序（`App.OnExit`）：停止监控会话 → 停止清理定时器 → 退出登录（记录审计）→ 排空/释放报警历史写入服务 → 排空/释放操作日志服务。
 
-## 16. 当前限制
+## 16. 点位历史存储与查询
+
+### 配置与数据库
+
+- `PointJsonConfig.History`（`PointHistoryJsonConfig`）：`enabled` 默认 true，`intervalMs` 默认 1000；校验 `intervalMs > 0`；配置编辑器点位面板支持编辑，`PointNodeViewModel` 负责往返映射。
+- `MonitoringPointDefinition` 增加 `HistoryEnabled` / `HistoryIntervalMs`（构造参数默认 true / 1000），投影器从点位配置映射。
+- 迁移 `002_point_history.sql` 创建 `point_history` 表：
+  - 定位与显示：`connection_id`、`device_id`、`point_id`、`point_name`、`unit`；
+  - 值与质量：`data_type`、`value_kind`、`value_number REAL NULL`、`value_text`、`quality`、`error_message`；
+  - 时间：`timestamp_utc` ISO 文本与 `timestamp_ms INTEGER`（UTC 毫秒，查询/分组/清理均用毫秒）；`sequence`。
+  - 索引：`(connection_id, device_id, point_id, timestamp_ms DESC)`、`(timestamp_ms)`。
+- `DatabaseOptions.PointHistoryRetentionDays` 默认 30（`DBSQL/database.json` 的 `pointHistoryRetentionDays`，0 表示不清理）；`PersistenceCleanupService` 单独按该天数调用 `IPointHistoryRepository.DeleteBeforeAsync`。
+
+### 写入链路
+
+- `MonitoringConnectionSession` 构造函数接收可选 `IPointHistoryPersistenceService`，在 `PointStorage.BatchCommitted` 中按 `PointKey` 找到点位定义后调用 `Enqueue(sample, definition)`。
+- `PointHistoryPersistenceService`：
+  - 内存状态按点位记录 `LastQuality` 与 `LastWrittenMs`（锁保护），判定规则：
+    - `history.enabled=false`：跳过；
+    - 首次样本：写入；
+    - 质量与上次不同：立即写入（Good→Bad、Bad→Good、Bad→Stale 等）；
+    - 同质量且为 Good：距上次写入达到 `history.intervalMs` 才写入；
+    - 同质量且为 Bad/Stale：跳过，避免离线重复刷屏。
+  - 样本转为 `PointHistoryRecord`：`value_number` 由 `PointValue.TryGetDouble` 得到（Bool 为 0/1，String/Bytes 为 null），`value_text` 使用统一格式化（空值显示 `--`），UTC 时间格式与毫秒一致。
+  - 单消费者无界 Channel；消费端累积最多 200 条在单个 SQLite 事务中批量插入，失败记录日志并丢弃该批；`FlushAsync` 通过完成消息保证已有记录刷盘；`DisposeAsync` 完成通道并等待循环退出。
+- 生命周期：App 注册单例，监控会话连接期间持续写入；应用退出顺序在停止监控会话后释放并排空点位历史服务。
+
+### 查询与聚合
+
+- `SqlitePointHistoryRepository`：
+  - `InsertBatchAsync`：Dapper `ExecuteAsync` 在一个事务中逐条参数化插入；返回 0 条直接跳过。
+  - `QueryRawAsync`：子查询按 `timestamp_ms DESC, id DESC` 取最新 `limit` 条（上限 20000，默认 5000），外层按时间正序返回，便于绘图。
+  - `QueryAggregatedAsync`：筛选 `value_number IS NOT NULL`，按 `CAST(timestamp_ms / bucketMs AS INTEGER) * bucketMs` 分桶，返回 `BucketStartMs/Average/Minimum/Maximum/SampleCount`，按桶时间正序（上限 5000，默认 2000）。
+  - `DeleteBeforeAsync`：`DELETE FROM point_history WHERE timestamp_ms < cutoffMs`。
+- `PointHistoryViewModel`：
+  - 范围选项：15 分钟、1 小时、8 小时、24 小时、7 天、30 天、自定义；快捷范围在查询时按当前时间重新计算，时间文本格式 `yyyy-MM-dd HH:mm:ss`（本地时间），转换为 UTC 毫秒查询。
+  - 范围 ≤ 2 小时或非数值点位：原始查询 5000 条；范围 > 2 小时且数值点位：自动选桶（从 1s/5s/10s/30s/1m/5m/15m/1h/6h 取首个大于等于 `rangeMs/1000` 的值，约控制 1000 桶以内），调用聚合查询。
+  - 原始结果：填充 `Rows`、统计样本数/最新值/最小/最大/平均/异常质量数量，数值行按时间升序生成绘图数据；String/Bytes 不生成曲线并给出提示。
+  - 聚合结果：填充 `Buckets`、合计样本数、加权平均、桶最小/最大，绘图使用桶平均值；异常质量数量显示 `--`。
+  - 查询结果通过 `PlotDataChanged` 事件通知窗口；桌面端只在事件触发时重绘 ScottPlot。
+- `PointHistoryWindow`：时间范围工具栏、汇总卡片、`WpfPlot` 历史曲线、原始 DataGrid 与聚合 DataGrid 按 `IsRawMode/IsAggregated` 切换；窗口加载时自动执行一次默认范围查询；关闭按钮/状态栏。
+- 监控页选中点位展开区按钮顺序：写入输入框+写入按钮、单读、历史查询、报警历史、待确认报警下拉。
+
+## 17. 当前限制
 
 - 单在途请求，未实现多请求流水线。
 - 监控模块内部已有 `ProjectJsonConfig -> MonitoringConnectionDefinition/MonitoringRuntime` 投影与会话引导，但尚未抽出全局统一连接管理器；配置编辑器仍为文件级加载/保存，运行中的监控会话在重新进入页面时按工作区配置重建，未提供热重载或运行中增量应用。
@@ -428,7 +471,7 @@ Him.S7
 - Storage 与 AlarmEngine 当前由监控会话内部事件串联，尚未抽出全局引导层；报警历史已持久化到 SQLite，但尚未提供历史数据导出、分页 UI 或独立全局报警查询页面。
 - 用户/权限、报警历史和操作日志已使用 SQLite 持久化；配置 JSON 快照、原始 Hex 报文和运行日志不写入 SQLite；应用异常退出时在线状态在下次启动由初始化器统一重置，未实现严格会话超时。
 - 监控页支持连接/断开、自动采集、单读、点位写入、报警确认、实时曲线、报警数量、待确认下拉、报警历史窗口与 Hex/运行日志；尚未提供独立报警确认页面、报警声音提示、历史导出与批量点位写入。配置编辑器仍为文件级加载/保存。
-- 监控趋势每点位仅保留最近 600 个数值点，报警与运行日志为内存有限缓冲；报警确认权限与写入权限仅在当前会话权限快照内生效，管理员修改当前登录用户权限后需重新登录刷新。
+- 监控趋势每点位仅保留最近 600 个数值点，报警与运行日志为内存有限缓冲；点位历史已持久化到 SQLite（默认 1000ms 抽稀、保留 30 天），长范围查询自动聚合，暂不支持历史 CSV 导出、跨点位对比曲线或自定义任意聚合函数；报警确认权限与写入权限仅在当前会话权限快照内生效，管理员修改当前登录用户权限后需重新登录刷新。
 - SQLite 数据库为单文件本地库，未提供 SQLCipher 加密或数据库自动备份/迁移回滚机制；升级前备份需人工完成。
 - 未实现句柄/租约。
 - 串口 RTS 目前通过 `SerialPortConfig.RtsEnable` 在打开时设置，未提供运行时动态切换接口。

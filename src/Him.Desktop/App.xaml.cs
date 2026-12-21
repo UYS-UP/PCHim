@@ -60,9 +60,12 @@ namespace Him.Desktop
             containerRegistry.RegisterSingleton<IUserRepository, SqliteUserRepository>();
             containerRegistry.RegisterSingleton<IPermissionRepository, SqlitePermissionRepository>();
             containerRegistry.RegisterSingleton<IAlarmHistoryRepository, SqliteAlarmHistoryRepository>();
+            containerRegistry.RegisterSingleton<IPointHistoryRepository, SqlitePointHistoryRepository>();
             containerRegistry.RegisterSingleton<IOperationLogRepository, SqliteOperationLogRepository>();
             containerRegistry.RegisterSingleton<IOperationLogService, OperationLogService>();
             containerRegistry.RegisterSingleton<IAlarmHistoryPersistenceService, AlarmHistoryPersistenceService>();
+            containerRegistry.RegisterSingleton<IPointHistoryPersistenceService, PointHistoryPersistenceService>();
+            containerRegistry.RegisterSingleton<IPointHistoryDialogService, PointHistoryDialogService>();
             containerRegistry.RegisterSingleton<PersistenceCleanupService>();
 
             containerRegistry.RegisterSingleton<IAuthService, AuthService>();
@@ -108,6 +111,17 @@ namespace Him.Desktop
             try
             {
                 Container.Resolve<IAuthService>().LogoutAsync().GetAwaiter().GetResult();
+            }
+            catch
+            {
+            }
+
+            try
+            {
+                if (Container.Resolve<IPointHistoryPersistenceService>() is IAsyncDisposable pointHistoryPersistence)
+                {
+                    pointHistoryPersistence.DisposeAsync().AsTask().GetAwaiter().GetResult();
+                }
             }
             catch
             {

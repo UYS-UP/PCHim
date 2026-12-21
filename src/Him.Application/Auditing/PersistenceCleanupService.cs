@@ -12,6 +12,7 @@ namespace Him.Application.Auditing
     {
         private readonly IAlarmHistoryRepository _alarmHistoryRepository;
         private readonly IOperationLogRepository _operationLogRepository;
+        private readonly IPointHistoryRepository _pointHistoryRepository;
         private readonly DatabaseOptions _options;
         private readonly TimeProvider _timeProvider;
         private readonly ILogger<PersistenceCleanupService> _logger;
@@ -22,12 +23,14 @@ namespace Him.Application.Auditing
         public PersistenceCleanupService(
             IAlarmHistoryRepository alarmHistoryRepository,
             IOperationLogRepository operationLogRepository,
+            IPointHistoryRepository pointHistoryRepository,
             DatabaseOptions options,
             TimeProvider? timeProvider = null,
             ILogger<PersistenceCleanupService>? logger = null)
         {
             _alarmHistoryRepository = alarmHistoryRepository ?? throw new ArgumentNullException(nameof(alarmHistoryRepository));
             _operationLogRepository = operationLogRepository ?? throw new ArgumentNullException(nameof(operationLogRepository));
+            _pointHistoryRepository = pointHistoryRepository ?? throw new ArgumentNullException(nameof(pointHistoryRepository));
             _options = options ?? throw new ArgumentNullException(nameof(options));
             _timeProvider = timeProvider ?? TimeProvider.System;
             _logger = logger ?? NullLogger<PersistenceCleanupService>.Instance;
@@ -50,24 +53,36 @@ namespace Him.Application.Auditing
 
         public async Task<int> RunOnceAsync(CancellationToken cancellationToken = default)
         {
-            if (_options.RetentionDays <= 0)
+            var now = _timeProvider.GetUtcNow().UtcDateTime;
+            var deletedAlarms = 0;
+            var deletedLogs = 0;
+            var deletedSamples = 0;
+            if (_options.RetentionDays > 0)
             {
-                return 0;
+                var cutoff = now.AddDays(-_options.RetentionDays);
+                deletedAlarms = await _alarmHistoryRepository.DeleteClosedBeforeAsync(cutoff, cancellationToken)
+                    .ConfigureAwait(false);
+                deletedLogs = await _operationLogRepository.DeleteBeforeAsync(cutoff, cancellationToken)
+                    .ConfigureAwait(false);
             }
 
-            var cutoff = _timeProvider.GetUtcNow().UtcDateTime.AddDays(-_options.RetentionDays);
-            var deletedAlarms = await _alarmHistoryRepository.DeleteClosedBeforeAsync(cutoff, cancellationToken)
-                .ConfigureAwait(false);
-            var deletedLogs = await _operationLogRepository.DeleteBeforeAsync(cutoff, cancellationToken)
-                .ConfigureAwait(false);
-            var total = deletedAlarms + deletedLogs;
+            if (_options.PointHistoryRetentionDays > 0)
+            {
+                var pointCutoff = now.AddDays(-_options.PointHistoryRetentionDays);
+                deletedSamples = await _pointHistoryRepository.DeleteBeforeAsync(pointCutoff, cancellationToken)
+                    .ConfigureAwait(false);
+            }
+
+            var total = deletedAlarms + deletedLogs + deletedSamples;
             if (total > 0)
             {
                 _logger.LogInformation(
-                    "数据清理完成：删除 {AlarmCount} 条过期报警历史、{LogCount} 条过期操作日志（保留 {RetentionDays} 天）。",
+                    "数据清理完成：删除 {AlarmCount} 条过期报警历史、{LogCount} 条过期操作日志、{SampleCount} 条过期点位历史（报警/日志保留 {RetentionDays} 天，点位历史保留 {PointHistoryRetentionDays} 天）。",
                     deletedAlarms,
                     deletedLogs,
-                    _options.RetentionDays);
+                    deletedSamples,
+                    _options.RetentionDays,
+                    _options.PointHistoryRetentionDays);
             }
 
             return total;

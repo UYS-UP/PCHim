@@ -19,7 +19,9 @@ namespace Him.Application.Monitoring
             int intervalMs,
             ModbusAcquisitionPoint? modbusPoint,
             S7AcquisitionPoint? s7Point,
-            PointAlarmRule? alarmRule)
+            PointAlarmRule? alarmRule,
+            bool historyEnabled = true,
+            int historyIntervalMs = 1000)
         {
             Key = key;
             Name = name ?? string.Empty;
@@ -33,6 +35,8 @@ namespace Him.Application.Monitoring
             ModbusPoint = modbusPoint;
             S7Point = s7Point;
             AlarmRule = alarmRule;
+            HistoryEnabled = historyEnabled;
+            HistoryIntervalMs = historyIntervalMs > 0 ? historyIntervalMs : 1000;
         }
 
         public PointKey Key { get; }
@@ -64,6 +68,10 @@ namespace Him.Application.Monitoring
         public S7AcquisitionPoint? S7Point { get; }
 
         public PointAlarmRule? AlarmRule { get; }
+
+        public bool HistoryEnabled { get; }
+
+        public int HistoryIntervalMs { get; }
 
         public bool CanWrite
         {

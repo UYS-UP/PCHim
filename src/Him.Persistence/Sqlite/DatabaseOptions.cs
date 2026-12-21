@@ -1,15 +1,19 @@
 using System;
-using System.Collections.Generic;
 
 namespace Him.Persistence.Sqlite
 {
     public sealed class DatabaseOptions
     {
-        public DatabaseOptions(string databasePath, int retentionDays = 180, int cleanupIntervalHours = 24)
+        public DatabaseOptions(
+            string databasePath,
+            int retentionDays = 180,
+            int cleanupIntervalHours = 24,
+            int pointHistoryRetentionDays = 30)
         {
             DatabasePath = databasePath ?? throw new ArgumentNullException(nameof(databasePath));
             RetentionDays = retentionDays;
             CleanupIntervalHours = cleanupIntervalHours;
+            PointHistoryRetentionDays = pointHistoryRetentionDays;
         }
 
         public string DatabasePath { get; }
@@ -18,9 +22,11 @@ namespace Him.Persistence.Sqlite
 
         public int CleanupIntervalHours { get; }
 
-        public IReadOnlyList<string> Validate()
+        public int PointHistoryRetentionDays { get; }
+
+        public System.Collections.Generic.IReadOnlyList<string> Validate()
         {
-            var errors = new List<string>();
+            var errors = new System.Collections.Generic.List<string>();
             if (string.IsNullOrWhiteSpace(DatabasePath))
             {
                 errors.Add("DatabasePath 不能为空。");
@@ -29,6 +35,11 @@ namespace Him.Persistence.Sqlite
             if (RetentionDays < 0)
             {
                 errors.Add("RetentionDays 不能小于 0（0 表示不清理）。");
+            }
+
+            if (PointHistoryRetentionDays < 0)
+            {
+                errors.Add("PointHistoryRetentionDays 不能小于 0（0 表示不清理）。");
             }
 
             if (CleanupIntervalHours < 1)

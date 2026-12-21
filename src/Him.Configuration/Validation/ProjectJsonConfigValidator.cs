@@ -423,6 +423,11 @@ namespace Him.Configuration.Validation
                 errors.Add(new ConfigValidationError(path + ".acquisition.intervalMs", "IntervalMs 必须大于 0。"));
             }
 
+            if (point.History != null && point.History.IntervalMs <= 0)
+            {
+                errors.Add(new ConfigValidationError(path + ".history.intervalMs", "History.IntervalMs 必须大于 0。"));
+            }
+
             ValidateAlarm(point, path, errors);
         }
 

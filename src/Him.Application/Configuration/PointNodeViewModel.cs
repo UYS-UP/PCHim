@@ -47,6 +47,12 @@ namespace Him.Application.Configuration
         private int intervalMs = 1000;
 
         [ObservableProperty]
+        private bool historyEnabled = true;
+
+        [ObservableProperty]
+        private int historyIntervalMs = 1000;
+
+        [ObservableProperty]
         private bool alarmEnabled;
 
         [ObservableProperty]
@@ -81,6 +87,9 @@ namespace Him.Application.Configuration
             Length = config.Length;
             ByteOrder = config.ByteOrder;
             IntervalMs = config.Acquisition?.IntervalMs ?? 1000;
+            var history = config.History ?? new PointHistoryJsonConfig();
+            HistoryEnabled = history.Enabled;
+            HistoryIntervalMs = history.IntervalMs > 0 ? history.IntervalMs : 1000;
 
             var alarm = config.Alarm;
             AlarmEnabled = alarm?.Enabled ?? false;
@@ -108,6 +117,11 @@ namespace Him.Application.Configuration
             config.Acquisition = new AcquisitionJsonConfig
             {
                 IntervalMs = IntervalMs
+            };
+            config.History = new PointHistoryJsonConfig
+            {
+                Enabled = HistoryEnabled,
+                IntervalMs = HistoryIntervalMs
             };
             config.Alarm = new AlarmJsonConfig
             {

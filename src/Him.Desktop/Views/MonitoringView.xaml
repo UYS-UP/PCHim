@@ -327,31 +327,39 @@
                                                                                                                  Margin="0,3,0,0"
                                                                                                                  MinHeight="28" />
                                                                                                     </StackPanel>
-                                                                                                    <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Bottom">
-                                                                                                        <Button Content="写入"
-                                                                                                                Style="{StaticResource PrimaryButtonStyle}"
-                                                                                                                Command="{Binding WriteCommand}"
-                                                                                                                IsEnabled="{Binding CanWriteNow}"
-                                                                                                                Padding="10,4"
-                                                                                                                MinHeight="28"
-                                                                                                                FontSize="12"
-                                                                                                                Margin="0,0,4,0" />
-                                                                                                        <Button Content="单读"
-                                                                                                                Style="{StaticResource SecondaryButtonStyle}"
-                                                                                                                Command="{Binding SingleReadCommand}"
-                                                                                                                IsEnabled="{Binding IsReading, Converter={StaticResource InverseBooleanConverter}}"
-                                                                                                                Padding="10,4"
-                                                                                                                MinHeight="28"
-                                                                                                                FontSize="12"
-                                                                                                                Margin="0,0,4,0" />
-                                                                                                        <Button Content="{Binding AlarmHistoryButtonText}"
-                                                                                                                Style="{StaticResource SecondaryButtonStyle}"
-                                                                                                                Command="{Binding OpenAlarmHistoryCommand}"
-                                                                                                                Padding="10,4"
-                                                                                                                MinHeight="28"
-                                                                                                                FontSize="11" />
-                                                                                                    </StackPanel>
+                                                                                                    <Button Grid.Column="1"
+                                                                                                            Content="写入"
+                                                                                                            Style="{StaticResource PrimaryButtonStyle}"
+                                                                                                            Command="{Binding WriteCommand}"
+                                                                                                            IsEnabled="{Binding CanWriteNow}"
+                                                                                                            VerticalAlignment="Bottom"
+                                                                                                            Padding="12,4"
+                                                                                                            MinHeight="28"
+                                                                                                            FontSize="12" />
                                                                                                 </Grid>
+                                                                                                <StackPanel Orientation="Horizontal" Margin="0,6,0,0">
+                                                                                                    <Button Content="单读"
+                                                                                                            Style="{StaticResource SecondaryButtonStyle}"
+                                                                                                            Command="{Binding SingleReadCommand}"
+                                                                                                            IsEnabled="{Binding IsReading, Converter={StaticResource InverseBooleanConverter}}"
+                                                                                                            Padding="10,4"
+                                                                                                            MinHeight="28"
+                                                                                                            FontSize="11"
+                                                                                                            Margin="0,0,4,0" />
+                                                                                                    <Button Content="历史查询"
+                                                                                                            Style="{StaticResource SecondaryButtonStyle}"
+                                                                                                            Command="{Binding OpenHistoryQueryCommand}"
+                                                                                                            Padding="10,4"
+                                                                                                            MinHeight="28"
+                                                                                                            FontSize="11"
+                                                                                                            Margin="0,0,4,0" />
+                                                                                                    <Button Content="{Binding AlarmHistoryButtonText}"
+                                                                                                            Style="{StaticResource SecondaryButtonStyle}"
+                                                                                                            Command="{Binding OpenAlarmHistoryCommand}"
+                                                                                                            Padding="10,4"
+                                                                                                            MinHeight="28"
+                                                                                                            FontSize="11" />
+                                                                                                </StackPanel>
                                                                                                 <Grid Margin="0,8,0,0">
                                                                                                     <Grid.ColumnDefinitions>
                                                                                                         <ColumnDefinition Width="Auto" />

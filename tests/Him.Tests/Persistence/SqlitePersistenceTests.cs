@@ -68,7 +68,136 @@ public class SqlitePersistenceTests
         Assert.That(permissions.Select(p => p.Code), Does.Contain("devices.write"));
         using var connection = db.Factory.CreateConnection();
         var versions = await Dapper.SqlMapper.QueryAsync<int>(connection, "SELECT version FROM schema_migrations ORDER BY version;");
-        Assert.That(versions, Is.EqualTo(new[] { 1 }));
+        Assert.That(versions, Is.EqualTo(new[] { 1, 2 }));
+    }
+
+    [Test]
+    public async Task PointHistoryRepository_Inserts_Queries_Aggregates_And_Deletes()
+    {
+        using var db = CreateDatabase();
+        var baseMs = new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero).ToUnixTimeMilliseconds();
+        var records = new[]
+        {
+            CreatePointHistoryRecord("pt-num", baseMs, 10, "10", 1),
+            CreatePointHistoryRecord("pt-num", baseMs + 1000, 20, "20", 1),
+            CreatePointHistoryRecord("pt-num", baseMs + 2000, 30, "30", 1),
+            CreatePointHistoryRecord("pt-text", baseMs + 1000, null, "RUN", 1)
+        };
+        await db.PointHistory.InsertBatchAsync(records);
+
+        var raw = await db.PointHistory.QueryRawAsync("tcp-1", "dev-1", "pt-num", baseMs, baseMs + 5000, 100);
+        Assert.That(raw.Count, Is.EqualTo(3));
+        Assert.That(raw.Select(r => r.ValueNumber), Is.EqualTo(new double?[] { 10, 20, 30 }));
+        Assert.That(raw.Select(r => r.TimestampUtc), Is.Ordered.Ascending);
+        var latestTwo = await db.PointHistory.QueryRawAsync("tcp-1", "dev-1", "pt-num", baseMs, baseMs + 5000, 2);
+        Assert.That(latestTwo.Select(r => r.ValueNumber), Is.EqualTo(new double?[] { 20, 30 }));
+
+        var buckets = await db.PointHistory.QueryAggregatedAsync("tcp-1", "dev-1", "pt-num", baseMs, baseMs + 5000, 2000, 100);
+        Assert.That(buckets.Count, Is.EqualTo(2));
+        Assert.That(buckets[0].BucketStartMs, Is.EqualTo(baseMs));
+        Assert.That(buckets[0].Average, Is.EqualTo(15));
+        Assert.That(buckets[0].Minimum, Is.EqualTo(10));
+        Assert.That(buckets[0].Maximum, Is.EqualTo(20));
+        Assert.That(buckets[0].SampleCount, Is.EqualTo(2));
+        Assert.That(buckets[1].Average, Is.EqualTo(30));
+        Assert.That(buckets[1].SampleCount, Is.EqualTo(1));
+        var textBuckets = await db.PointHistory.QueryAggregatedAsync("tcp-1", "dev-1", "pt-text", baseMs, baseMs + 5000, 2000, 100);
+        Assert.That(textBuckets, Is.Empty);
+
+        var deleted = await db.PointHistory.DeleteBeforeAsync(DateTimeOffset.FromUnixTimeMilliseconds(baseMs + 1500).UtcDateTime);
+        Assert.That(deleted, Is.EqualTo(3));
+        var remaining = await db.PointHistory.QueryRawAsync("tcp-1", "dev-1", "pt-num", baseMs, baseMs + 5000, 100);
+        Assert.That(remaining.Select(r => r.ValueNumber), Is.EqualTo(new double?[] { 30 }));
+    }
+
+    [Test]
+    public async Task PointHistoryPersistenceService_Throttles_Quality_And_Flushes()
+    {
+        using var db = CreateDatabase();
+        var key = new PointKey("tcp-1", "dev-1", "pt-num");
+        var definition = new MonitoringPointDefinition(
+            key,
+            "数值",
+            "kPa",
+            string.Empty,
+            PointValueKind.UInt16,
+            PointAccess.ReadOnly,
+            PointByteOrder.BigEndian,
+            0,
+            100,
+            null,
+            null,
+            null,
+            historyEnabled: true,
+            historyIntervalMs: 1000);
+        var service = new PointHistoryPersistenceService(db.PointHistory);
+        var start = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+        try
+        {
+            service.Enqueue(CreateSample(key, 1, PointQuality.Good, start, 1), definition);
+            service.Enqueue(CreateSample(key, 2, PointQuality.Good, start.AddMilliseconds(500), 2), definition);
+            service.Enqueue(CreateSample(key, 3, PointQuality.Good, start.AddMilliseconds(1000), 3), definition);
+            service.Enqueue(CreateSample(key, 0, PointQuality.Bad, start.AddMilliseconds(1500), 4), definition);
+            service.Enqueue(CreateSample(key, 0, PointQuality.Bad, start.AddMilliseconds(2000), 5), definition);
+            service.Enqueue(CreateSample(key, 4, PointQuality.Good, start.AddMilliseconds(2200), 6), definition);
+            var disabled = new MonitoringPointDefinition(
+                key, "数值", "kPa", string.Empty, PointValueKind.UInt16, PointAccess.ReadOnly,
+                PointByteOrder.BigEndian, 0, 100, null, null, null, historyEnabled: false, historyIntervalMs: 1000);
+            service.Enqueue(CreateSample(key, 99, PointQuality.Good, start.AddMilliseconds(5000), 7), disabled);
+            await service.FlushAsync();
+
+            var startMs = new DateTimeOffset(start).ToUnixTimeMilliseconds();
+            var rows = await db.PointHistory.QueryRawAsync("tcp-1", "dev-1", "pt-num", startMs, startMs + 10000, 100);
+            Assert.That(rows.Count, Is.EqualTo(4));
+            Assert.That(rows.Select(r => r.ValueText), Is.EqualTo(new[] { "1", "3", "--", "4" }));
+            Assert.That(rows.Select(r => r.Quality), Is.EqualTo(new[] { 1, 1, 2, 1 }));
+        }
+        finally
+        {
+            await service.DisposeAsync();
+        }
+    }
+
+    private static PointHistoryRecord CreatePointHistoryRecord(
+        string pointId,
+        long timestampMs,
+        double? valueNumber,
+        string valueText,
+        int quality)
+    {
+        return new PointHistoryRecord
+        {
+            ConnectionId = "tcp-1",
+            DeviceId = "dev-1",
+            PointId = pointId,
+            PointName = pointId,
+            Unit = "kPa",
+            DataType = 3,
+            ValueKind = 3,
+            ValueNumber = valueNumber,
+            ValueText = valueText,
+            Quality = quality,
+            TimestampUtc = DateTimeOffset.FromUnixTimeMilliseconds(timestampMs).UtcDateTime,
+            TimestampMs = timestampMs,
+            Sequence = 1
+        };
+    }
+
+    private static PointSample CreateSample(PointKey key, ushort value, PointQuality quality, DateTime timestampUtc, long sequence)
+    {
+        return new PointSample(
+            key.ConnectionId,
+            key.DeviceId,
+            key.PointId,
+            "数值",
+            "kPa",
+            PointValueKind.UInt16,
+            quality == PointQuality.Good ? PointValue.FromUInt16(value) : PointValue.Empty,
+            quality,
+            timestampUtc,
+            sequence,
+            TimeSpan.Zero,
+            quality == PointQuality.Good ? null : "bad");
     }
 
     [Test]
@@ -227,13 +356,22 @@ public class SqlitePersistenceTests
             connection,
             "UPDATE operation_logs SET timestamp_utc = @Old;",
             new { Old = SqliteDateText.Format(now.AddDays(-400)) });
+        var oldMs = new DateTimeOffset(now.AddDays(-400)).ToUnixTimeMilliseconds();
+        var newMs = new DateTimeOffset(now).ToUnixTimeMilliseconds();
+        await db.PointHistory.InsertBatchAsync(new[]
+        {
+            CreatePointHistoryRecord("pt-num", oldMs, 1, "1", 1),
+            CreatePointHistoryRecord("pt-num", newMs, 2, "2", 1)
+        });
 
-        var cleanup = new PersistenceCleanupService(db.Alarms, db.OperationLogs, db.Factory.Options);
+        var cleanup = new PersistenceCleanupService(db.Alarms, db.OperationLogs, db.PointHistory, db.Factory.Options);
         var deleted = await cleanup.RunOnceAsync();
-        Assert.That(deleted, Is.EqualTo(2));
+        Assert.That(deleted, Is.EqualTo(3));
         Assert.That((await db.OperationLogs.GetRecentAsync(10)), Is.Empty);
         var remainingAlarms = await db.Alarms.GetPendingByConnectionAsync("tcp-1");
         Assert.That(remainingAlarms.Select(a => a.IncidentId), Is.EqualTo(new[] { "inc-open" }));
+        var remainingSamples = await db.PointHistory.QueryRawAsync("tcp-1", "dev-1", "pt-num", oldMs, newMs + 1000, 10);
+        Assert.That(remainingSamples.Select(r => r.ValueText), Is.EqualTo(new[] { "2" }));
         await cleanup.DisposeAsync();
     }
 
@@ -381,6 +519,7 @@ public class SqlitePersistenceTests
             Permissions = new SqlitePermissionRepository(factory);
             Alarms = new SqliteAlarmHistoryRepository(factory);
             OperationLogs = new SqliteOperationLogRepository(factory);
+            PointHistory = new SqlitePointHistoryRepository(factory);
         }
 
         public string Directory { get; }
@@ -398,6 +537,8 @@ public class SqlitePersistenceTests
         public SqliteAlarmHistoryRepository Alarms { get; }
 
         public SqliteOperationLogRepository OperationLogs { get; }
+
+        public SqlitePointHistoryRepository PointHistory { get; }
 
         public void Dispose()
         {

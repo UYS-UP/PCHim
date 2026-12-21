@@ -14,6 +14,7 @@ namespace Him.Desktop.Services
             var databasePath = Path.Combine(databaseDirectory, "him.db");
             var retentionDays = 180;
             var cleanupIntervalHours = 24;
+            var pointHistoryRetentionDays = 30;
             var settingsPath = Path.Combine(databaseDirectory, "database.json");
             if (File.Exists(settingsPath))
             {
@@ -28,9 +29,14 @@ namespace Him.Desktop.Services
                 {
                     cleanupIntervalHours = configuredInterval;
                 }
+
+                if (TryReadInt(root, "pointHistoryRetentionDays", out var configuredPointHistoryRetention))
+                {
+                    pointHistoryRetentionDays = configuredPointHistoryRetention;
+                }
             }
 
-            var options = new DatabaseOptions(databasePath, retentionDays, cleanupIntervalHours);
+            var options = new DatabaseOptions(databasePath, retentionDays, cleanupIntervalHours, pointHistoryRetentionDays);
             var errors = options.Validate();
             if (errors.Count > 0)
             {

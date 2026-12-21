@@ -46,6 +46,7 @@ public class MonitoringSessionTests
                       "registerType": "HoldingRegister",
                       "address": 0,
                       "acquisition": { "intervalMs": 100 },
+                      "history": { "enabled": true, "intervalMs": 1 },
                       "alarm": {
                         "enabled": true,
                         "thresholds": {
@@ -70,7 +71,9 @@ public class MonitoringSessionTests
         await new DatabaseInitializer(factory).InitializeAsync();
         var alarmRepository = new SqliteAlarmHistoryRepository(factory);
         var logRepository = new SqliteOperationLogRepository(factory);
+        var pointHistoryRepository = new SqlitePointHistoryRepository(factory);
         var alarmPersistence = new AlarmHistoryPersistenceService(alarmRepository);
+        var pointHistoryPersistence = new PointHistoryPersistenceService(pointHistoryRepository);
         var audit = new OperationLogService(logRepository);
 
         var previousContext = SynchronizationContext.Current;
@@ -87,7 +90,9 @@ public class MonitoringSessionTests
                 new FixedPermissionService(new UserEntity { Id = 1, Username = "admin" }),
                 alarmRepository,
                 alarmPersistence,
-                audit);
+                audit,
+                pointHistoryRepository,
+                pointHistoryPersistence);
             SynchronizationContext.SetSynchronizationContext(previousContext);
             var point = tab.Devices[0].Points[0];
 
@@ -167,6 +172,16 @@ public class MonitoringSessionTests
             Assert.That(tab.ErrorMessage, Is.Empty);
             Assert.That(point.GetTrendSnapshot().Version, Is.GreaterThan(trendVersion));
             Assert.That(tab.RuntimeLogs.Any(line => line.Contains("单读")), Is.True);
+            await pointHistoryPersistence.FlushAsync();
+            var historyRows = await pointHistoryRepository.QueryRawAsync(
+                "tcp-1",
+                "dev-1",
+                "pt-value",
+                0,
+                DateTimeOffset.UtcNow.AddDays(1).ToUnixTimeMilliseconds(),
+                1000);
+            Assert.That(historyRows.Count, Is.GreaterThan(0));
+            Assert.That(historyRows.Any(row => row.ValueText == "100"), Is.True);
 
             point.WriteValueText = "250";
             await tab.WritePointAsync(point);
@@ -178,6 +193,15 @@ public class MonitoringSessionTests
             Assert.That(point.ValueText, Is.EqualTo("250"));
             Assert.That(point.WriteValueText, Is.Empty);
             Assert.That(tab.RuntimeLogs.Any(line => line.Contains("写入")), Is.True);
+            await pointHistoryPersistence.FlushAsync();
+            var historyAfterWrite = await pointHistoryRepository.QueryRawAsync(
+                "tcp-1",
+                "dev-1",
+                "pt-value",
+                0,
+                DateTimeOffset.UtcNow.AddDays(1).ToUnixTimeMilliseconds(),
+                1000);
+            Assert.That(historyAfterWrite.Any(row => row.ValueText == "250"), Is.True);
 
             await audit.FlushAsync();
             var auditLogs = await logRepository.GetRecentAsync(20);
@@ -200,6 +224,7 @@ public class MonitoringSessionTests
                 await tab.ShutdownAsync();
             }
 
+            await pointHistoryPersistence.DisposeAsync();
             await alarmPersistence.DisposeAsync();
             await audit.DisposeAsync();
             SqliteConnection.ClearAllPools();

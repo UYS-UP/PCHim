@@ -29,6 +29,9 @@ namespace Him.Application.Monitoring
         private readonly IAlarmHistoryRepository _alarmHistoryRepository;
         private readonly IAlarmHistoryPersistenceService _alarmHistoryPersistenceService;
         private readonly IOperationLogService _operationLogService;
+        private readonly IPointHistoryRepository _pointHistoryRepository;
+        private readonly IPointHistoryPersistenceService _pointHistoryPersistenceService;
+        private readonly IPointHistoryDialogService _pointHistoryDialogService;
         private SynchronizationContext? _uiContext;
         private long _appliedWorkspaceVersion = -1;
         private ProjectJsonConfig? _appliedConfig;
@@ -42,6 +45,9 @@ namespace Him.Application.Monitoring
             IAlarmHistoryRepository alarmHistoryRepository,
             IAlarmHistoryPersistenceService alarmHistoryPersistenceService,
             IOperationLogService operationLogService,
+            IPointHistoryRepository pointHistoryRepository,
+            IPointHistoryPersistenceService pointHistoryPersistenceService,
+            IPointHistoryDialogService pointHistoryDialogService,
             TimeProvider? timeProvider = null)
         {
             _permissionService = permissionService ?? throw new ArgumentNullException(nameof(permissionService));
@@ -52,6 +58,9 @@ namespace Him.Application.Monitoring
             _alarmHistoryRepository = alarmHistoryRepository ?? throw new ArgumentNullException(nameof(alarmHistoryRepository));
             _alarmHistoryPersistenceService = alarmHistoryPersistenceService ?? throw new ArgumentNullException(nameof(alarmHistoryPersistenceService));
             _operationLogService = operationLogService ?? throw new ArgumentNullException(nameof(operationLogService));
+            _pointHistoryRepository = pointHistoryRepository ?? throw new ArgumentNullException(nameof(pointHistoryRepository));
+            _pointHistoryPersistenceService = pointHistoryPersistenceService ?? throw new ArgumentNullException(nameof(pointHistoryPersistenceService));
+            _pointHistoryDialogService = pointHistoryDialogService ?? throw new ArgumentNullException(nameof(pointHistoryDialogService));
             _timeProvider = timeProvider ?? TimeProvider.System;
             _uiContext = SynchronizationContext.Current;
         }
@@ -226,7 +235,10 @@ namespace Him.Application.Monitoring
                         _permissionService,
                         _alarmHistoryRepository,
                         _alarmHistoryPersistenceService,
-                        _operationLogService);
+                        _operationLogService,
+                        _pointHistoryRepository,
+                        _pointHistoryPersistenceService,
+                        _pointHistoryDialogService);
                     Connections.Add(tab);
                     _ = tab.LoadPersistedAlarmsAsync();
                 }

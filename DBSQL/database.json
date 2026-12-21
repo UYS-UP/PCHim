@@ -1,4 +1,5 @@
 {
   "retentionDays": 180,
+  "pointHistoryRetentionDays": 30,
   "cleanupIntervalHours": 24
 }

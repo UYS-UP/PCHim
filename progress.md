@@ -16,6 +16,7 @@
 - 阶段 12：WPF 设备监控界面（连接标签、运行时接入、点位实时值/曲线、报警等级统计、Hex/运行日志，已完成）
 - 阶段 13：监控点位写入、报警确认与报警历史窗口（含 `devices.write` / `alarms.ack` 权限控制，已完成）
 - 阶段 14：SQLite + Dapper 持久化（用户/权限、报警历史、操作审计日志、保留天数清理配置，已完成）
+- 阶段 15：点位历史存储与查询（点位 `history` 配置、批量异步落库、抽稀/质量变化写入、原始/聚合查询、历史窗口与清理，已完成）
 
 ## 阶段 1：Modbus TCP 核心运行时
 
@@ -244,3 +245,36 @@
 - `dotnet build Him.sln`：成功，0 警告，0 错误。
 - `dotnet test tests/Him.Tests/Him.Tests.csproj`：148 个测试全部通过。
 - `Him.Desktop.exe` 实机 UI 自动化：启动自动创建 `DBSQL/him.db`，`admin` 登录/退出后数据库中用户状态、最近登录时间及 Auth/Login、Auth/Logout 审计记录正确写入并可再次启动复用。
+
+## 阶段 15：点位历史存储与查询
+
+### 已完成
+
+- 配置模型：
+  - `PointJsonConfig` 新增可选 `History`（`PointHistoryJsonConfig`：`Enabled=true`、`IntervalMs=1000`）。
+  - 校验器新增 `history.intervalMs > 0` 校验。
+  - 配置编辑器的点位属性面板新增“历史存储”启用开关与写入间隔输入；`PointNodeViewModel` 支持导入/导出该配置。
+- 持久化：
+  - 新增迁移 `002_point_history.sql`，创建 `point_history` 表与点位时间、全局时间索引；字段包含连接/设备/点位/点位名/单位、数据类型、值类型、`value_number`、`value_text`、质量、UTC 时间文本、UTC 毫秒、序号、错误信息。
+  - 新增 `PointHistoryRecord`、`PointHistoryBucket`、`IPointHistoryRepository` / `SqlitePointHistoryRepository`：事务批量插入、时间范围原始查询（倒序取最新 N 条再按时间正序返回）、按时间桶聚合查询（平均/最小/最大/样本数，仅数值记录）、按保留期删除。
+  - `DatabaseOptions` 与 `DBSQL/database.json` 增加 `pointHistoryRetentionDays=30`；`PersistenceCleanupService` 同时清理过期点位历史。
+- 历史写入链路：
+  - 新增 `IPointHistoryPersistenceService` / `PointHistoryPersistenceService`：单消费者异步队列，批量（最多 200 条）事务写入 SQLite；`FlushAsync`/`DisposeAsync` 用于退出排空。
+  - `MonitoringConnectionSession` 在 `PointStorage.BatchCommitted` 回调中把样本交给历史写入服务，自动采集、单读和写入回读都进入历史链路。
+  - 按点位状态抽稀：首次样本写入；Good 样本需满足 `history.intervalMs` 间隔；质量变化（Good→Bad、Bad→Good 等）立即写入；相同 Bad/Stale 持续期间不重复写入；`history.enabled=false` 不写入。
+- 查询与 UI：
+  - 新增 `PointHistoryViewModel`：支持快捷范围与自定义时间范围、输入校验、短范围（≤2 小时）原始查询、长范围（>2 小时）自动选择时间桶聚合、非数值点位强制原始表格并禁用曲线、汇总统计、绘图数据快照。
+  - 新增 `IPointHistoryDialogService` / Desktop `PointHistoryDialogService` 与 `PointHistoryWindow`：顶部范围工具栏、汇总栏、ScottPlot 历史曲线、原始/聚合 DataGrid、错误与状态提示。
+  - 监控页选中点位展开区新增“历史查询”按钮，与写入/单读/报警历史并列；查询权限沿用 `devices.view`。
+  - `App.xaml.cs` 注册点位历史仓储/写入服务/弹窗服务，退出时排空点位历史队列。
+- 测试：
+  - `SqlitePersistenceTests` 新增 2 个：点位历史批量插入/原始查询限制/聚合/清理、历史写入服务抽稀与质量变化/禁用点位测试。
+  - `MonitoringTests` 新增 4 个：原始查询汇总与曲线数据、长范围聚合与非数值原始查询、自定义时间校验、历史查询按钮打开窗口。
+  - `MonitoringSessionTests` 集成测试扩展：真实采集样本与写入回读值持久化到 `point_history`；现有清理测试覆盖过期点位历史删除。
+
+### 验证结果
+
+- `dotnet build Him.sln`：成功，0 警告，0 错误。
+- `dotnet test tests/Him.Tests/Him.Tests.csproj`：154 个测试全部通过。
+- `Him.Desktop.exe` 实机 UI 自动化：启动/登录/监控页/退出正常，DBSQL 初始化正常。
+- WPF + ScottPlot 历史窗口渲染冒烟：时间范围工具栏、汇总栏、历史曲线、原始数据表均正常加载渲染。

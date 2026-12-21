@@ -31,6 +31,9 @@ namespace Him.Application.Monitoring
         private readonly IAlarmHistoryRepository? _alarmHistoryRepository;
         private readonly IAlarmHistoryPersistenceService? _alarmHistoryPersistence;
         private readonly IOperationLogService? _operationLogService;
+        private readonly IPointHistoryRepository? _pointHistoryRepository;
+        private readonly IPointHistoryPersistenceService? _pointHistoryPersistence;
+        private readonly IPointHistoryDialogService? _pointHistoryDialogService;
         private MonitoringConnectionSession? _session;
 
         public ConnectionMonitorTabViewModel(
@@ -41,7 +44,10 @@ namespace Him.Application.Monitoring
             IPermissionService? permissionService = null,
             IAlarmHistoryRepository? alarmHistoryRepository = null,
             IAlarmHistoryPersistenceService? alarmHistoryPersistence = null,
-            IOperationLogService? operationLogService = null)
+            IOperationLogService? operationLogService = null,
+            IPointHistoryRepository? pointHistoryRepository = null,
+            IPointHistoryPersistenceService? pointHistoryPersistence = null,
+            IPointHistoryDialogService? pointHistoryDialogService = null)
         {
             _definition = definition ?? throw new ArgumentNullException(nameof(definition));
             _timeProvider = timeProvider ?? TimeProvider.System;
@@ -51,6 +57,9 @@ namespace Him.Application.Monitoring
             _alarmHistoryRepository = alarmHistoryRepository;
             _alarmHistoryPersistence = alarmHistoryPersistence;
             _operationLogService = operationLogService;
+            _pointHistoryRepository = pointHistoryRepository;
+            _pointHistoryPersistence = pointHistoryPersistence;
+            _pointHistoryDialogService = pointHistoryDialogService;
 
             var colorIndex = 0;
             foreach (var deviceDefinition in definition.Devices)
@@ -368,6 +377,27 @@ namespace Him.Application.Monitoring
             }
         }
 
+        public void OpenPointHistory(PointMonitorViewModel point)
+        {
+            if (point == null)
+            {
+                return;
+            }
+
+            SelectPoint(point);
+            if (_pointHistoryDialogService == null || _pointHistoryRepository == null)
+            {
+                ErrorMessage = "点位历史查询服务不可用。";
+                return;
+            }
+
+            _pointHistoryDialogService.Show(new PointHistoryViewModel(
+                _definition.ConnectionId,
+                point.Definition,
+                _pointHistoryRepository,
+                _timeProvider));
+        }
+
         public async Task OpenAlarmHistoryAsync(PointMonitorViewModel point)
         {
             if (point == null)
@@ -503,7 +533,7 @@ namespace Him.Application.Monitoring
             StateText = "连接中...";
             ConnectButtonText = "连接中...";
 
-            var session = new MonitoringConnectionSession(_definition, _timeProvider);
+            var session = new MonitoringConnectionSession(_definition, _timeProvider, _pointHistoryPersistence);
             session.RuntimeLogAdded += OnRuntimeLogAdded;
             session.TrafficFrameAdded += OnTrafficFrameAdded;
             session.SamplesCommitted += OnSamplesCommitted;

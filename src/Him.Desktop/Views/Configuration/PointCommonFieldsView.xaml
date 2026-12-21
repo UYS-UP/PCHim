@@ -72,6 +72,15 @@
             </StackPanel>
         </Grid>
 
+        <TextBlock Text="历史存储 (history)" Style="{StaticResource FormSectionTitleStyle}" />
+        <CheckBox Content="启用点位历史存储 (enabled)"
+                  IsChecked="{Binding HistoryEnabled, Mode=TwoWay}"
+                  Margin="0,0,0,2" />
+        <StackPanel>
+            <TextBlock Text="历史写入间隔 (intervalMs)" Style="{StaticResource FormLabelStyle}" />
+            <TextBox Text="{Binding HistoryIntervalMs, Mode=TwoWay}" Width="180" HorizontalAlignment="Left" />
+        </StackPanel>
+
         <TextBlock Text="报警 (alarm)" Style="{StaticResource FormSectionTitleStyle}" />
         <CheckBox Content="启用报警 (enabled)" IsChecked="{Binding AlarmEnabled, Mode=TwoWay}" Margin="0,0,0,2" />
         <CheckBox Content="保持报警直到确认 (latchUntilAcknowledged)" IsChecked="{Binding LatchUntilAcknowledged, Mode=TwoWay}" Margin="0,0,0,2" />

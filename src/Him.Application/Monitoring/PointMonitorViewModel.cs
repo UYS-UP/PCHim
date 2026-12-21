@@ -343,6 +343,12 @@ namespace Him.Application.Monitoring
             return _owner.OpenAlarmHistoryAsync(this);
         }
 
+        [RelayCommand]
+        private void OpenHistoryQuery()
+        {
+            _owner.OpenPointHistory(this);
+        }
+
         private void NotifyPendingAlarmState()
         {
             HasPendingAlarmHistory = PendingAlarmHistory.Count > 0;

@@ -491,6 +491,172 @@ public class MonitoringTests
     }
 
     [Test]
+    public async Task PointHistoryViewModel_Raw_Query_Populates_Rows_Summary_And_Plot()
+    {
+        var definition = CreateHistoryDefinition(PointValueKind.Float32);
+        var repository = new FakePointHistoryRepository();
+        var now = DateTime.UtcNow;
+        var first = new DateTimeOffset(now.AddMinutes(-5)).ToUnixTimeMilliseconds();
+        repository.Records.Add(CreatePointHistory("tcp-1", "dev-1", "pt-value", first, 10, "10", 1));
+        repository.Records.Add(CreatePointHistory("tcp-1", "dev-1", "pt-value", first + 1000, 20, "20", 1));
+        var vm = new PointHistoryViewModel("tcp-1", definition, repository);
+
+        await vm.QueryCommand.ExecuteAsync(null);
+
+        Assert.That(repository.LastQueryKind, Is.EqualTo("raw"));
+        Assert.That(vm.ErrorMessage, Is.Empty);
+        Assert.That(vm.Rows.Count, Is.EqualTo(2));
+        Assert.That(vm.IsAggregated, Is.False);
+        Assert.That(vm.SampleCountText, Is.EqualTo("2"));
+        Assert.That(vm.LatestValueText, Is.EqualTo("20"));
+        Assert.That(vm.MinimumValueText, Is.EqualTo("10"));
+        Assert.That(vm.MaximumValueText, Is.EqualTo("20"));
+        Assert.That(vm.AverageValueText, Is.EqualTo("15"));
+        Assert.That(vm.BadQualityCountText, Is.EqualTo("0"));
+        Assert.That(vm.HasPlotData, Is.True);
+        Assert.That(vm.ModeText, Does.Contain("原始数据 2 条"));
+        vm.GetPlotData(out var timestamps, out var values);
+        Assert.That(timestamps.Length, Is.EqualTo(2));
+        Assert.That(values, Is.EqualTo(new[] { 10d, 20d }));
+    }
+
+    [Test]
+    public async Task PointHistoryViewModel_Long_Range_Uses_Aggregation_And_NonNumeric_Uses_Raw()
+    {
+        var numeric = CreateHistoryDefinition(PointValueKind.Float32);
+        var repository = new FakePointHistoryRepository();
+        var baseMs = new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero).ToUnixTimeMilliseconds();
+        repository.AggregatedResult.Add(new PointHistoryBucket { BucketStartMs = baseMs, Average = 5, Minimum = 4, Maximum = 6, SampleCount = 2 });
+        repository.AggregatedResult.Add(new PointHistoryBucket { BucketStartMs = baseMs + 3600000, Average = 15, Minimum = 15, Maximum = 15, SampleCount = 1 });
+        var vm = new PointHistoryViewModel("tcp-1", numeric, repository);
+        vm.SelectedRange = vm.RangeOptions[vm.RangeOptions.Count - 1];
+        var end = DateTime.Now;
+        vm.StartTimeText = end.AddHours(-10).ToString("yyyy-MM-dd HH:mm:ss");
+        vm.EndTimeText = end.ToString("yyyy-MM-dd HH:mm:ss");
+
+        await vm.QueryCommand.ExecuteAsync(null);
+
+        Assert.That(repository.LastQueryKind, Is.EqualTo("aggregated"));
+        Assert.That(repository.LastBucketMs, Is.GreaterThan(0));
+        Assert.That(vm.IsAggregated, Is.True);
+        Assert.That(vm.IsRawMode, Is.False);
+        Assert.That(vm.Buckets.Count, Is.EqualTo(2));
+        Assert.That(vm.SampleCountText, Is.EqualTo("3"));
+        Assert.That(vm.MinimumValueText, Is.EqualTo("4"));
+        Assert.That(vm.MaximumValueText, Is.EqualTo("15"));
+        Assert.That(vm.AverageValueText, Is.Not.EqualTo("--"));
+        Assert.That(vm.ModeText, Does.Contain("聚合数据"));
+        Assert.That(vm.ModeText, Does.Contain("桶大小"));
+        vm.GetPlotData(out _, out var values);
+        Assert.That(values, Is.EqualTo(new[] { 5d, 15d }));
+
+        var textDefinition = CreateHistoryDefinition(PointValueKind.String);
+        var textRepository = new FakePointHistoryRepository();
+        var textTimestampMs = new DateTimeOffset(end.AddHours(-5)).ToUnixTimeMilliseconds();
+        textRepository.Records.Add(CreatePointHistory("tcp-1", "dev-1", "pt-value", textTimestampMs, null, "RUN", 1));
+        var textVm = new PointHistoryViewModel("tcp-1", textDefinition, textRepository);
+        textVm.SelectedRange = textVm.RangeOptions[textVm.RangeOptions.Count - 1];
+        textVm.StartTimeText = end.AddHours(-10).ToString("yyyy-MM-dd HH:mm:ss");
+        textVm.EndTimeText = end.ToString("yyyy-MM-dd HH:mm:ss");
+
+        await textVm.QueryCommand.ExecuteAsync(null);
+
+        Assert.That(textRepository.LastQueryKind, Is.EqualTo("raw"));
+        Assert.That(textVm.IsAggregated, Is.False);
+        Assert.That(textVm.Rows.Count, Is.EqualTo(1));
+        Assert.That(textVm.HasPlotData, Is.False);
+        Assert.That(textVm.PlotMessage, Does.Contain("非数值"));
+    }
+
+    [Test]
+    public async Task PointHistoryViewModel_Validates_Custom_Range()
+    {
+        var definition = CreateHistoryDefinition(PointValueKind.Float32);
+        var repository = new FakePointHistoryRepository();
+        var vm = new PointHistoryViewModel("tcp-1", definition, repository);
+        vm.SelectedRange = vm.RangeOptions[vm.RangeOptions.Count - 1];
+        vm.StartTimeText = "invalid";
+        vm.EndTimeText = "2026-01-01 00:00:00";
+
+        await vm.QueryCommand.ExecuteAsync(null);
+
+        Assert.That(vm.ErrorMessage, Does.Contain("格式无效"));
+
+        vm.StartTimeText = "2026-01-02 00:00:00";
+        vm.EndTimeText = "2026-01-01 00:00:00";
+        await vm.QueryCommand.ExecuteAsync(null);
+        Assert.That(vm.ErrorMessage, Does.Contain("开始时间"));
+    }
+
+    [Test]
+    public void PointHistory_Button_Opens_History_Dialog()
+    {
+        var definition = CreateHistoryDefinition(PointValueKind.Float32);
+        var connection = new MonitoringConnectionDefinition(
+            new ModbusTcpConnectionJsonConfig { ConnectionId = "tcp-1" },
+            "Modbus TCP",
+            new[] { new MonitoringDeviceDefinition("dev-1", "设备", "Modbus 设备", new[] { definition }) });
+        var repository = new FakePointHistoryRepository();
+        var dialogs = new FakePointHistoryDialogService();
+        var tab = new ConnectionMonitorTabViewModel(
+            connection,
+            TimeProvider.System,
+            pointHistoryRepository: repository,
+            pointHistoryDialogService: dialogs);
+
+        tab.Devices[0].Points[0].OpenHistoryQueryCommand.Execute(null);
+
+        Assert.That(dialogs.Shown, Has.Count.EqualTo(1));
+        Assert.That(dialogs.Shown[0].PointTitle, Does.Contain("pt-value"));
+        Assert.That(dialogs.Shown[0].PointTitle, Does.Contain("数值"));
+    }
+
+    private static MonitoringPointDefinition CreateHistoryDefinition(PointValueKind dataType)
+    {
+        return new MonitoringPointDefinition(
+            new PointKey("tcp-1", "dev-1", "pt-value"),
+            "数值",
+            "kPa",
+            string.Empty,
+            dataType,
+            PointAccess.ReadOnly,
+            PointByteOrder.BigEndian,
+            0,
+            1000,
+            null,
+            null,
+            null,
+            true,
+            1000);
+    }
+
+    private static PointHistoryRecord CreatePointHistory(
+        string connectionId,
+        string deviceId,
+        string pointId,
+        long timestampMs,
+        double? valueNumber,
+        string valueText,
+        int quality)
+    {
+        var timestamp = DateTimeOffset.FromUnixTimeMilliseconds(timestampMs).UtcDateTime;
+        return new PointHistoryRecord
+        {
+            ConnectionId = connectionId,
+            DeviceId = deviceId,
+            PointId = pointId,
+            PointName = "数值",
+            Unit = "kPa",
+            ValueNumber = valueNumber,
+            ValueText = valueText,
+            Quality = quality,
+            TimestampUtc = timestamp,
+            TimestampMs = timestampMs,
+            Sequence = 1
+        };
+    }
+
+    [Test]
     public void ConfigEditor_Load_And_Save_Update_Workspace_For_Monitoring()
     {
         var permission = new FakePermissionService();
@@ -514,7 +680,10 @@ public class MonitoringTests
             new FakeAlarmHistoryDialogService(),
             new FakeAlarmHistoryRepository(),
             new FakeAlarmHistoryPersistenceService(),
-            new FakeOperationLogService());
+            new FakeOperationLogService(),
+            new FakePointHistoryRepository(),
+            new FakePointHistoryPersistenceService(),
+            new FakePointHistoryDialogService());
         monitor.Initialize();
         Assert.That(monitor.Connections.Count, Is.EqualTo(2));
 
@@ -542,7 +711,10 @@ public class MonitoringTests
             new FakeAlarmHistoryDialogService(),
             new FakeAlarmHistoryRepository(),
             new FakeAlarmHistoryPersistenceService(),
-            new FakeOperationLogService());
+            new FakeOperationLogService(),
+            new FakePointHistoryRepository(),
+            new FakePointHistoryPersistenceService(),
+            new FakePointHistoryDialogService());
         return new TestEnvironment(permission, files, prompts, workspace, viewModel);
     }
 
@@ -726,6 +898,98 @@ public class MonitoringTests
         public Task FlushAsync(CancellationToken cancellationToken = default)
         {
             return Task.CompletedTask;
+        }
+    }
+
+    private sealed class FakePointHistoryRepository : IPointHistoryRepository
+    {
+        public List<PointHistoryRecord> Records { get; } = new List<PointHistoryRecord>();
+
+        public List<PointHistoryBucket> AggregatedResult { get; } = new List<PointHistoryBucket>();
+
+        public string? LastQueryKind { get; private set; }
+
+        public long LastBucketMs { get; private set; }
+
+        public Task InsertBatchAsync(IReadOnlyList<PointHistoryRecord> records, CancellationToken cancellationToken = default)
+        {
+            Records.AddRange(records);
+            return Task.CompletedTask;
+        }
+
+        public Task<IReadOnlyList<PointHistoryRecord>> QueryRawAsync(
+            string connectionId,
+            string deviceId,
+            string pointId,
+            long startMs,
+            long endMs,
+            int limit,
+            CancellationToken cancellationToken = default)
+        {
+            LastQueryKind = "raw";
+            var result = Records
+                .Where(r => r.ConnectionId == connectionId && r.DeviceId == deviceId && r.PointId == pointId &&
+                            r.TimestampMs >= startMs && r.TimestampMs <= endMs)
+                .OrderBy(r => r.TimestampMs)
+                .ToList();
+            IReadOnlyList<PointHistoryRecord> list = result.Count > limit ? result.Skip(result.Count - limit).ToList() : result;
+            return Task.FromResult(list);
+        }
+
+        public Task<IReadOnlyList<PointHistoryBucket>> QueryAggregatedAsync(
+            string connectionId,
+            string deviceId,
+            string pointId,
+            long startMs,
+            long endMs,
+            long bucketMs,
+            int limit,
+            CancellationToken cancellationToken = default)
+        {
+            LastQueryKind = "aggregated";
+            LastBucketMs = bucketMs;
+            return Task.FromResult<IReadOnlyList<PointHistoryBucket>>(AggregatedResult.ToList());
+        }
+
+        public Task<int> DeleteBeforeAsync(DateTime cutoffUtc, CancellationToken cancellationToken = default)
+        {
+            return Task.FromResult(0);
+        }
+    }
+
+    private sealed class FakePointHistoryPersistenceService : IPointHistoryPersistenceService
+    {
+        public List<PointHistoryRecord> Records { get; } = new List<PointHistoryRecord>();
+
+        public void Enqueue(PointSample sample, MonitoringPointDefinition definition)
+        {
+            Records.Add(new PointHistoryRecord
+            {
+                ConnectionId = definition.Key.ConnectionId,
+                DeviceId = definition.Key.DeviceId,
+                PointId = definition.Key.PointId,
+                PointName = definition.Name,
+                Unit = definition.Unit,
+                TimestampUtc = sample.TimestampUtc,
+                TimestampMs = new DateTimeOffset(DateTime.SpecifyKind(sample.TimestampUtc, DateTimeKind.Utc)).ToUnixTimeMilliseconds(),
+                ValueText = PointValueFormatter.FormatValue(sample.Value),
+                Quality = (int)sample.Quality
+            });
+        }
+
+        public Task FlushAsync(CancellationToken cancellationToken = default)
+        {
+            return Task.CompletedTask;
+        }
+    }
+
+    private sealed class FakePointHistoryDialogService : IPointHistoryDialogService
+    {
+        public List<PointHistoryViewModel> Shown { get; } = new List<PointHistoryViewModel>();
+
+        public void Show(PointHistoryViewModel viewModel)
+        {
+            Shown.Add(viewModel);
         }
     }
 
