@@ -45,3 +45,7 @@ DBSQL/*.db
 DBSQL/*.db-wal
 DBSQL/*.db-shm
 DBSQL/*.db-journal
+
+# Documentation (only README is tracked)
+*.md
+!README.md
